@@ -93,6 +93,19 @@ object ImageCache {
             ?.also { coverMemCache.put(memKey, it) }
     }
 
+    fun cacheSizeBytes(context: Context): Long {
+        val root = File(context.cacheDir, "img_cache")
+        if (!root.exists()) return 0L
+        return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun clearAll(context: Context) {
+        coverMemCache.evictAll()
+        runCatching {
+            File(context.cacheDir, "img_cache").deleteRecursively()
+        }
+    }
+
     private fun trimIfNeeded(context: Context) {
         val root = File(context.cacheDir, "img_cache")
         if (!root.exists()) return

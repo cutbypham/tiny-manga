@@ -8,7 +8,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -40,8 +42,10 @@ class MangaDetailActivity : AppCompatActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var tvStatus: TextView
     private lateinit var tvSource: TextView
+    private lateinit var tvHeroMeta: TextView
     private lateinit var tvDesc: TextView
-    private lateinit var btnFav: Button
+    private lateinit var ivActionLibIcon: ImageView
+    private lateinit var tvActionLibLabel: TextView
     private lateinit var btnResume: Button
     private lateinit var btnRetry: Button
     private lateinit var ivCover: ImageView
@@ -79,10 +83,12 @@ class MangaDetailActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.tvDetailTitle).text = mangaTitle
         tvSource = findViewById(R.id.tvDetailSource)
+        tvHeroMeta = findViewById(R.id.tvDetailHeroMeta)
         ivCover = findViewById(R.id.ivDetailCover)
         tvDesc = findViewById(R.id.tvDetailDesc)
         tvStatus = findViewById(R.id.tvDetailStatus)
-        btnFav = findViewById(R.id.btnDetailFav)
+        ivActionLibIcon = findViewById(R.id.ivActionLibIcon)
+        tvActionLibLabel = findViewById(R.id.tvActionLibLabel)
         btnResume = findViewById(R.id.btnDetailResume)
         btnRetry = findViewById(R.id.btnDetailRetry)
         btnSort = findViewById(R.id.btnChapterSort)
@@ -91,7 +97,7 @@ class MangaDetailActivity : AppCompatActivity() {
         tvDesc.visibility = if (initialDesc.isNotBlank()) View.VISIBLE else View.GONE
         tvDesc.setOnClickListener {
             descExpanded = !descExpanded
-            tvDesc.maxLines = if (descExpanded) Int.MAX_VALUE else 4
+            tvDesc.maxLines = if (descExpanded) Int.MAX_VALUE else 3
         }
 
         val savedEntry = LibraryStore.loadAll(this)[seriesId]
@@ -127,7 +133,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
         updateFavButton()
 
-        btnFav.setOnClickListener {
+        findViewById<LinearLayout>(R.id.btnActionLibrary).setOnClickListener {
             if (LibraryStore.isFavorite(this, seriesId)) {
                 LibraryStore.remove(this, seriesId)
                 Toast.makeText(this, "Removed from Library", Toast.LENGTH_SHORT).show()
@@ -155,12 +161,44 @@ class MangaDetailActivity : AppCompatActivity() {
             updateFavButton()
         }
 
-        findViewById<Button>(R.id.btnDetailBack).setOnClickListener { finish() }
-        findViewById<Button>(R.id.btnDetailWeb).setOnClickListener {
+        findViewById<ImageButton>(R.id.btnDetailBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnDetailRefresh).setOnClickListener { loadChapters() }
+        findViewById<LinearLayout>(R.id.btnActionRefresh).setOnClickListener { loadChapters() }
+        findViewById<LinearLayout>(R.id.btnActionWeb).setOnClickListener {
             val url = (source as? HttpSource)?.getMangaUrl(manga)
             startActivity(Intent(this, WebViewActivity::class.java).apply {
                 if (!url.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, url)
             })
+        }
+        findViewById<ImageButton>(R.id.btnDetailMore).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setItems(arrayOf("Mark all chapters read", "Open in WebView")) { _, which ->
+                    if (which == 0 && loadedChapters.isNotEmpty()) {
+                        val pairs = loadedChapters.map { it.url to it.name }
+                        val nums = loadedChapters.map { it.chapter_number }
+                        loadedChapters.forEach {
+                            readUrls.add(it.url)
+                            readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
+                            readKeys.add(ProgressStore.normalizeId(it.name))
+                        }
+                        LibraryStore.markChaptersRead(
+                            context = this,
+                            seriesId = seriesId,
+                            chapters = pairs,
+                            read = true,
+                            chapterNumbers = nums,
+                            exactKnownChapters = loadedChapters.size,
+                            exactUnreadCount = 0
+                        )
+                        refreshChapterUi()
+                    } else if (which == 1) {
+                        val url = (source as? HttpSource)?.getMangaUrl(manga)
+                        startActivity(Intent(this, WebViewActivity::class.java).apply {
+                            if (!url.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, url)
+                        })
+                    }
+                }
+                .show()
         }
 
         btnRetry.setOnClickListener { loadChapters() }
@@ -211,9 +249,11 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private fun updateFavButton() {
         val fav = LibraryStore.isFavorite(this, seriesId)
-        btnFav.text = if (fav) "✓ In Library" else "+ Library"
-        btnFav.setBackgroundResource(if (fav) R.drawable.bg_btn_primary else R.drawable.bg_btn)
-        btnFav.setTextColor(if (fav) 0xFFFFFFFF.toInt() else 0xFFF4F4F5.toInt())
+        ivActionLibIcon.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+        val tint = if (fav) 0xFFADC6FF.toInt() else 0xFFA1A1AA.toInt()
+        ivActionLibIcon.setColorFilter(tint)
+        tvActionLibLabel.text = if (fav) "In library" else "Add to library"
+        tvActionLibLabel.setTextColor(tint)
     }
 
     private fun loadCover() {
@@ -316,13 +356,15 @@ class MangaDetailActivity : AppCompatActivity() {
         val dupRemoved = (lastRawCount - loadedChapters.size).coerceAtLeast(0)
         val dupNote = if (dupRemoved > 0) " (-$dupRemoved dup)" else ""
         tvStatus.text = "${loadedChapters.size} chapters$dupNote · $unreadNow unread"
+        tvHeroMeta.text = "${loadedChapters.size} chapters · $unreadNow unread"
+        tvHeroMeta.visibility = if (loadedChapters.isNotEmpty()) View.VISIBLE else View.GONE
         if (loadedChapters.isNotEmpty()) {
             val nextUnread = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
             val hasAnyRead = readUrls.isNotEmpty() || readKeys.isNotEmpty()
             btnResume.text = when {
-                !hasAnyRead -> "Start Reading"
-                unreadNow > 0 && nextUnread != null -> "Resume · ${nextUnread.name}"
-                else -> "Re-read Latest"
+                !hasAnyRead -> "▶  Start Reading"
+                unreadNow > 0 && nextUnread != null -> "▶  Resume · ${nextUnread.name}"
+                else -> "▶  Re-read Latest"
             }
             btnResume.visibility = View.VISIBLE
         } else {
@@ -518,9 +560,9 @@ class MangaDetailActivity : AppCompatActivity() {
             }
             holder.title.setTextColor(
                 when {
-                    last -> 0xFF93C5FD.toInt()
+                    last -> 0xFFADC6FF.toInt()
                     read -> 0xFF71717A.toInt()
-                    else -> 0xFFFFFFFF.toInt()
+                    else -> 0xFFE3E2E6.toInt()
                 }
             )
             holder.title.setTypeface(

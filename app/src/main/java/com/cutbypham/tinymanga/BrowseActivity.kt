@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -80,7 +81,7 @@ class BrowseActivity : AppCompatActivity() {
         rv.layoutManager = GridLayoutManager(this, 3)
         rv.adapter = adapter
 
-        val btnSettings = findViewById<Button>(R.id.btnBrowseSettings)
+        val btnSettings = findViewById<ImageButton>(R.id.btnBrowseSettings)
         btnSettings.visibility = if (source is eu.kanade.tachiyomi.source.ConfigurableSource) View.VISIBLE else View.GONE
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SourcePreferencesActivity::class.java).apply {
@@ -98,8 +99,8 @@ class BrowseActivity : AppCompatActivity() {
             btnFeed.text = if (useLatest) "Latest" else "Popular"
             loadPage(1, append = false)
         }
-        findViewById<Button>(R.id.btnBrowseBack).setOnClickListener { finish() }
-        val btnWeb = findViewById<Button>(R.id.btnBrowseWeb)
+        findViewById<ImageButton>(R.id.btnBrowseBack).setOnClickListener { finish() }
+        val btnWeb = findViewById<ImageButton>(R.id.btnBrowseWeb)
         btnWeb.setOnClickListener {
             val baseUrl = httpSrc?.baseUrl
             startActivity(Intent(this, WebViewActivity::class.java).apply {
@@ -229,10 +230,16 @@ class BrowseActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
+            val density = holder.itemView.resources.displayMetrics.density
+            val h = (176 * density).toInt()
+            if (holder.cover.layoutParams.height != h) {
+                holder.cover.layoutParams = holder.cover.layoutParams.apply { height = h }
+            }
             val inLib = ProgressStore.normalizeId(item.title) in libraryIds
             holder.title.text = item.title
             holder.unread.visibility = if (inLib) View.VISIBLE else View.GONE
             holder.unread.text = "In library"
+            holder.playBtn.visibility = View.GONE
             holder.cover.alpha = if (inLib) 0.6f else 1.0f
             holder.cover.setImageBitmap(null)
             val thumb = item.thumbnail_url
@@ -263,6 +270,7 @@ class BrowseActivity : AppCompatActivity() {
             val cover: ImageView = view.findViewById(R.id.ivCardCover)
             val unread: TextView = view.findViewById(R.id.tvCardUnread)
             val title: TextView = view.findViewById(R.id.tvCardTitle)
+            val playBtn: ImageButton = view.findViewById(R.id.btnCardPlay)
         }
     }
 }

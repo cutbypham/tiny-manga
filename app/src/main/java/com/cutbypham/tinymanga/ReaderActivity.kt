@@ -11,11 +11,16 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
@@ -94,10 +99,27 @@ class ReaderActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_reader)
 
         rvPages = findViewById(R.id.rvPages)
         hudOverlay = findViewById(R.id.hudOverlay)
+        val hudTopBar = findViewById<LinearLayout>(R.id.hudTopBar)
+        val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
+        ViewCompat.setOnApplyWindowInsetsListener(hudOverlay) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            hudTopBar.setPadding(
+                hudTopBar.paddingLeft,
+                bars.top + (10 * resources.displayMetrics.density).toInt(),
+                hudTopBar.paddingRight,
+                hudTopBar.paddingBottom
+            )
+            val lp = hudBottomBar.layoutParams as FrameLayout.LayoutParams
+            lp.bottomMargin = bars.bottom + (12 * resources.displayMetrics.density).toInt()
+            hudBottomBar.layoutParams = lp
+            insets
+        }
+        applyImmersiveMode(hideBars = true)
         tvCornerPage = findViewById(R.id.tvCornerPage)
         tvReaderTitle = findViewById(R.id.tvReaderTitle)
         tvPageIndicator = findViewById(R.id.tvPageIndicator)
@@ -138,7 +160,7 @@ class ReaderActivity : AppCompatActivity() {
             }
         })
 
-        findViewById<Button>(R.id.btnReaderBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnReaderBack).setOnClickListener { finish() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
@@ -307,6 +329,7 @@ class ReaderActivity : AppCompatActivity() {
                 if (intent.getBooleanExtra("auto_show_hud", false)) {
                     intent.removeExtra("auto_show_hud")
                     hudOverlay.visibility = View.VISIBLE
+                    applyImmersiveMode(hideBars = false)
                 }
                 updateHud()
             }
@@ -443,8 +466,21 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun toggleHud() {
-        hudOverlay.visibility = if (hudOverlay.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val show = hudOverlay.visibility != View.VISIBLE
+        hudOverlay.visibility = if (show) View.VISIBLE else View.GONE
+        applyImmersiveMode(hideBars = !show)
         updateHud()
+    }
+
+    private fun applyImmersiveMode(hideBars: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hideBars) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun updateHud() {

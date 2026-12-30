@@ -5,91 +5,119 @@
     android:background="#FF000000"
     android:orientation="vertical">
 
-    <!-- Top header -->
+    <!-- Komikku-style top app bar with borderless vector icons -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="56dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="18dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="6dp">
+        android:paddingHorizontal="16dp">
 
         <TextView
             android:id="@+id/tvHeaderTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:letterSpacing="-0.02"
-            android:text="@string/app_name"
-            android:textColor="#FFF4F4F5"
-            android:textSize="24sp"
-            android:textStyle="bold" />
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Library"
+            android:textColor="#FFE3E2E6"
+            android:textSize="22sp" />
 
-        <Button
+        <ImageButton
             android:id="@+id/btnHeaderSearch"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_btn"
-            android:minWidth="48dp"
-            android:paddingHorizontal="10dp"
-            android:text="Search"
-            android:textAllCaps="false"
-            android:textColor="#FFF4F4F5"
-            android:textSize="11sp" />
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Search"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_search"
+            android:tint="#FFE3E2E6" />
 
-        <Button
-            android:id="@+id/btnHeaderSort"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_btn"
-            android:paddingHorizontal="10dp"
-            android:text="Unread ↑"
-            android:textAllCaps="false"
-            android:textColor="#FFF4F4F5"
-            android:textSize="11sp" />
+        <ImageButton
+            android:id="@+id/btnHeaderFilter"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Sort and filter"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_filter"
+            android:tint="#FFE3E2E6" />
 
-        <Button
+        <ImageButton
+            android:id="@+id/btnHeaderAdd"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Add repo"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_add"
+            android:tint="#FFE3E2E6"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/btnHeaderWeb"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="WebView"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_web"
+            android:tint="#FFE3E2E6"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/btnHeaderAction"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_btn"
-            android:paddingHorizontal="12dp"
-            android:text="Update"
-            android:textAllCaps="false"
-            android:textColor="#FFF4F4F5"
-            android:textSize="11.5sp" />
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Update library"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_refresh"
+            android:tint="#FFE3E2E6" />
+
+        <ImageButton
+            android:id="@+id/btnHeaderMore"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="More options"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_more_vert"
+            android:tint="#FFE3E2E6" />
     </LinearLayout>
 
     <EditText
-        android:id="@+id/etLibrarySearch"
+        android:id="@+id/etMainSearch"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="4dp"
+        android:layout_height="42dp"
+        android:layout_marginHorizontal="14dp"
         android:layout_marginBottom="8dp"
         android:background="@drawable/bg_input"
-        android:hint="Filter library by title or source..."
-        android:imeOptions="actionDone"
+        android:hint="Search library..."
+        android:imeOptions="actionSearch"
         android:inputType="text"
-        android:paddingHorizontal="12dp"
+        android:paddingHorizontal="14dp"
         android:singleLine="true"
-        android:textColor="#FFF4F4F5"
+        android:textColor="#FFE3E2E6"
         android:textColorHint="#FF71717A"
-        android:textSize="13sp"
+        android:textSize="13.5sp"
         android:visibility="gone" />
 
     <TextView
-        android:id="@+id/tvSyncStatus"
+        android:id="@+id/tvUpdateBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="18dp"
-        android:paddingBottom="10dp"
-        android:text="@string/sync_status_local"
-        android:textColor="#FF71717A"
-        android:textSize="11.5sp"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="6dp"
+        android:textColor="#FFADC6FF"
+        android:textSize="12sp"
         android:visibility="gone" />
 
     <!-- Content -->
@@ -97,101 +125,162 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:paddingHorizontal="11dp">
+        android:paddingHorizontal="6dp">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvLibrary"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="12dp" />
+            android:paddingBottom="10dp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvRecent"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingHorizontal="7dp"
-            android:paddingBottom="12dp"
+            android:paddingHorizontal="10dp"
+            android:paddingBottom="10dp"
             android:visibility="gone" />
 
-        <LinearLayout
-            android:id="@+id/panelLocal"
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvBrowseTab"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:paddingHorizontal="7dp"
-            android:paddingTop="4dp"
+            android:clipToPadding="false"
+            android:paddingHorizontal="10dp"
+            android:paddingBottom="10dp"
+            android:visibility="gone" />
+
+        <ScrollView
+            android:id="@+id/panelMore"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:visibility="gone">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:text="LOCAL FILES"
-                android:textColor="#FF71717A"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:orientation="vertical"
+                android:paddingHorizontal="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="24dp">
 
-            <Button
-                android:id="@+id/btnOpenCbz"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_btn_accent"
-                android:text="@string/open_cbz"
-                android:textAllCaps="false"
-                android:textColor="#FF000000"
-                android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="Local reading"
+                    android:textColor="#FFADC6FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnOpenFolder"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_btn"
-                android:text="@string/open_folder"
-                android:textAllCaps="false"
-                android:textColor="#FFF4F4F5" />
+                <Button
+                    android:id="@+id/btnOpenCbz"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:text="@string/open_cbz"
+                    android:textAllCaps="false"
+                    android:textColor="#FF002F65"
+                    android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="22dp"
-                android:layout_marginBottom="8dp"
-                android:text="SYNC &amp; BACKUP"
-                android:textColor="#FF71717A"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                <Button
+                    android:id="@+id/btnOpenFolder"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="@string/open_folder"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
 
-            <Button
-                android:id="@+id/btnPickSync"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_btn"
-                android:text="Sync progress.json (Syncthing)"
-                android:textAllCaps="false"
-                android:textColor="#FFF4F4F5" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="Sync and backup"
+                    android:textColor="#FFADC6FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnPickLibrarySync"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_btn"
-                android:text="Sync library.json (Syncthing)"
-                android:textAllCaps="false"
-                android:textColor="#FFF4F4F5" />
+                <TextView
+                    android:id="@+id/tvSyncStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="@string/sync_status_local"
+                    android:textColor="#FF71717A"
+                    android:textSize="12sp" />
 
-            <Button
-                android:id="@+id/btnImportBackup"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_btn"
-                android:text="Import Komikku / Mihon Backup (.tachibk)"
-                android:textAllCaps="false"
-                android:textColor="#FFF4F4F5" />
-        </LinearLayout>
+                <Button
+                    android:id="@+id/btnPickSync"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Sync progress.json (Syncthing)"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
+
+                <Button
+                    android:id="@+id/btnPickLibrarySync"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Sync library.json (Syncthing)"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
+
+                <Button
+                    android:id="@+id/btnImportBackup"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Import Komikku / Mihon Backup (.tachibk)"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="Storage"
+                    android:textColor="#FFADC6FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvCacheStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="Image &amp; page cache: 0 MB"
+                    android:textColor="#FF71717A"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnClearCache"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Clear image cache"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:gravity="center"
+                    android:text="tiny-manga v0.10.0 · zero built-in sources"
+                    android:textColor="#FF52525B"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+        </ScrollView>
 
         <TextView
             android:id="@+id/tvEmptyState"
@@ -205,64 +294,154 @@
             android:textSize="14sp" />
     </FrameLayout>
 
-    <!-- Bottom navigation (Mihon-style pill indicator) -->
+    <!-- Subtle top hairline -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#FF18181D" />
+
+    <!-- Komikku-style bottom navigation bar with icon pill indicator -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="62dp"
-        android:background="@drawable/bg_nav_bar"
+        android:layout_height="68dp"
+        android:background="#FF000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="8dp">
+        android:paddingHorizontal="6dp">
 
-        <Button
+        <LinearLayout
             android:id="@+id/tabLibrary"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginHorizontal="3dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/bg_tab_active"
-            android:text="Library"
-            android:textAllCaps="false"
-            android:textColor="#FFF4F4F5"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <Button
+            <FrameLayout
+                android:id="@+id/pillLibrary"
+                android:layout_width="56dp"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_nav_pill">
+
+                <ImageView
+                    android:id="@+id/ivTabLibrary"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_library"
+                    android:tint="#FFFFFFFF" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tvTabLibrary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Library"
+                android:textColor="#FFADC6FF"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/tabHistory"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginHorizontal="3dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:text="History"
-            android:textAllCaps="false"
-            android:textColor="#FF71717A"
-            android:textSize="12sp" />
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <Button
-            android:id="@+id/tabLocal"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginHorizontal="3dp"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:text="Local"
-            android:textAllCaps="false"
-            android:textColor="#FF71717A"
-            android:textSize="12sp" />
+            <FrameLayout
+                android:id="@+id/pillHistory"
+                android:layout_width="56dp"
+                android:layout_height="30dp">
 
-        <Button
-            android:id="@+id/tabExtensions"
+                <ImageView
+                    android:id="@+id/ivTabHistory"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_history"
+                    android:tint="#FFA1A1AA" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tvTabHistory"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="History"
+                android:textColor="#FFA1A1AA"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabBrowse"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginHorizontal="3dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:text="Browse"
-            android:textAllCaps="false"
-            android:textColor="#FF71717A"
-            android:textSize="12sp" />
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <FrameLayout
+                android:id="@+id/pillBrowse"
+                android:layout_width="56dp"
+                android:layout_height="30dp">
+
+                <ImageView
+                    android:id="@+id/ivTabBrowse"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_browse"
+                    android:tint="#FFA1A1AA" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tvTabBrowse"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Browse"
+                android:textColor="#FFA1A1AA"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabMore"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <FrameLayout
+                android:id="@+id/pillMore"
+                android:layout_width="56dp"
+                android:layout_height="30dp">
+
+                <ImageView
+                    android:id="@+id/ivTabMore"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_more_horiz"
+                    android:tint="#FFA1A1AA" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tvTabMore"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="More"
+                android:textColor="#FFA1A1AA"
+                android:textSize="11.5sp" />
+        </LinearLayout>
     </LinearLayout>
 
 </LinearLayout>

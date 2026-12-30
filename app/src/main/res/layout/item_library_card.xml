@@ -2,20 +2,20 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="5dp"
+    android:layout_margin="4dp"
     android:background="@drawable/bg_card"
     android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/ivCardCover"
         android:layout_width="match_parent"
-        android:layout_height="176dp"
+        android:layout_height="268dp"
         android:background="#FF141418"
         android:scaleType="centerCrop" />
 
     <View
         android:layout_width="match_parent"
-        android:layout_height="72dp"
+        android:layout_height="84dp"
         android:layout_gravity="bottom"
         android:background="@drawable/bg_cover_scrim" />
 
@@ -24,28 +24,49 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_margin="6dp"
+        android:layout_margin="5dp"
         android:background="@drawable/bg_badge"
         android:paddingHorizontal="6dp"
         android:paddingVertical="2dp"
-        android:textColor="#FFFFFFFF"
-        android:textSize="10sp"
+        android:textColor="#FF002F65"
+        android:textSize="11sp"
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/tvCardTitle"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:ellipsize="end"
-        android:lineSpacingExtra="1dp"
-        android:maxLines="2"
+        android:gravity="bottom|center_vertical"
+        android:orientation="horizontal"
         android:paddingHorizontal="7dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="7dp"
-        android:textColor="#FFF4F4F5"
-        android:textSize="11.5sp"
-        android:textStyle="bold" />
+        android:paddingBottom="7dp">
+
+        <TextView
+            android:id="@+id/tvCardTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:lineSpacingExtra="1dp"
+            android:maxLines="2"
+            android:shadowColor="#CC000000"
+            android:shadowRadius="3"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnCardPlay"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_quick_play"
+            android:contentDescription="Resume"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_play"
+            android:tint="#FFFFFFFF" />
+    </LinearLayout>
 
 </FrameLayout>

@@ -34,28 +34,28 @@
 
         <!-- Top bar -->
         <LinearLayout
+            android:id="@+id/hudTopBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="top"
             android:background="#E6101014"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingTop="14dp"
-            android:paddingBottom="12dp">
+            android:paddingHorizontal="12dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="10dp">
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnReaderBack"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="10dp"
-                android:background="@drawable/bg_btn"
-                android:minWidth="56dp"
-                android:paddingHorizontal="10dp"
-                android:text="Back"
-                android:textAllCaps="false"
-                android:textColor="#FFF4F4F5"
-                android:textSize="12sp" />
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_icon_btn"
+                android:contentDescription="Back"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_back"
+                android:tint="#FFE3E2E6" />
 
             <TextView
                 android:id="@+id/tvReaderTitle"
@@ -64,13 +64,14 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:textColor="#FFF4F4F5"
+                android:textColor="#FFE3E2E6"
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Bottom bar (thumb-friendly) -->
         <LinearLayout
+            android:id="@+id/hudBottomBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
@@ -94,7 +95,7 @@
                     android:paddingHorizontal="10dp"
                     android:text="← Prev"
                     android:textAllCaps="false"
-                    android:textColor="#FFF4F4F5"
+                    android:textColor="#FFE3E2E6"
                     android:textSize="11.5sp"
                     android:visibility="gone" />
 
@@ -103,8 +104,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:progressTint="#FF2563EB"
-                    android:thumbTint="#FFF4F4F5" />
+                    android:progressTint="#FFADC6FF"
+                    android:thumbTint="#FFADC6FF" />
 
                 <Button
                     android:id="@+id/btnNextChapter"
@@ -115,7 +116,7 @@
                     android:paddingHorizontal="10dp"
                     android:text="Next →"
                     android:textAllCaps="false"
-                    android:textColor="#FFF4F4F5"
+                    android:textColor="#FFE3E2E6"
                     android:textSize="11.5sp"
                     android:visibility="gone" />
             </LinearLayout>
@@ -139,12 +140,12 @@
                     android:id="@+id/btnModeToggle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:background="@drawable/bg_btn_accent"
-                    android:minWidth="84dp"
-                    android:paddingHorizontal="12dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:minWidth="86dp"
+                    android:paddingHorizontal="14dp"
                     android:text="@string/mode_vertical"
                     android:textAllCaps="false"
-                    android:textColor="#FF000000"
+                    android:textColor="#FF002F65"
                     android:textSize="11sp"
                     android:textStyle="bold" />
             </LinearLayout>

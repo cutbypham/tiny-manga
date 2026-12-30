@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -218,7 +219,7 @@ class ExtensionsActivity : AppCompatActivity() {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val name: TextView = view.findViewById(R.id.tvExtName)
             val meta: TextView = view.findViewById(R.id.tvExtMeta)
-            val btnSettings: Button = view.findViewById(R.id.btnExtSettings)
+            val btnSettings: ImageButton = view.findViewById(R.id.btnExtSettings)
         }
     }
 }

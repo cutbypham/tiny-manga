@@ -14,8 +14,8 @@
 
         <ImageView
             android:id="@+id/ivHistCover"
-            android:layout_width="44dp"
-            android:layout_height="62dp"
+            android:layout_width="46dp"
+            android:layout_height="66dp"
             android:layout_marginEnd="12dp"
             android:background="@drawable/bg_card"
             android:clipToOutline="true"
@@ -33,7 +33,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:textColor="#FFF4F4F5"
+                android:textColor="#FFE3E2E6"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -47,6 +47,18 @@
                 android:textColor="#FFA1A1AA"
                 android:textSize="11.5sp" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnHistPlay"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Resume"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_play"
+            android:tint="#FFADC6FF" />
     </LinearLayout>
 
     <View
