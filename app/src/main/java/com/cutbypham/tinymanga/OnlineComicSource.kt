@@ -23,7 +23,7 @@ class OnlineComicSource(
             url = chapterUrl
             name = chapterName
         }
-        pages = source.fetchPageList(chapter).toBlocking().first()
+        pages = kotlinx.coroutines.runBlocking { source.getPageList(chapter) }
     }
 
     override val pageCount: Int
@@ -33,12 +33,12 @@ class OnlineComicSource(
         val page = pages.getOrNull(index) ?: return null
         if (page.imageUrl.isNullOrBlank()) {
             page.imageUrl = runCatching {
-                source.fetchImageUrl(page).toBlocking().first()
+                kotlinx.coroutines.runBlocking { source.getImageUrl(page) }
             }.getOrNull()
         }
         if (page.imageUrl.isNullOrBlank()) return null
         return runCatching {
-            source.fetchImage(page).toBlocking().first().body?.byteStream()
+            kotlinx.coroutines.runBlocking { source.getImage(page) }.body?.byteStream()
         }.getOrNull()
     }
 

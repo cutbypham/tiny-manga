@@ -42,14 +42,15 @@ gradle assembleRelease
 ```
 
 ## Status
-**~1.89 MB** R8-shrunk release APK (`v0.2.0`), pure Kotlin + Android Views (zero Compose):
+**~5.67 MB** R8-shrunk release APK (`v0.2.0`), pure Kotlin `2.2.0` + Android Views (zero Compose), **verified live on device with real `1.6.x` extensions**:
 - **Bottom-nav Home:** **Library** (3-column cover grid, unread badge, **Check Updates**), **History**, **Local & Sync**, **Extensions**
+- **3-column thumbnail Browse grid:** live popular/search + Load More using each source's own `OkHttpClient` & `Headers`
 - **Local library:** CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folders
 - **Cover & page disk cache:** 128 MB LRU cache for snappy repeat loads
 - **Offline downloads:** long-press any chapter to save as local `.cbz` (automatically opened offline)
 - **Syncthing sync:** zero-server **`progress.json` + `library.json`** (atomic writes, last-write-wins merge, pick existing or create new)
 - **OLED Reader:** **Vertical / Paged RTL / Paged LTR**, **pinch-to-zoom + double-tap zoom**, left/center/right tap zones, volume-key paging, keep screen on, HUD Back, **Prev/Next Chapter + auto-advance**, bounded `RGB_565` decoder
-- **Extension host (`1.6` compat):** `PathClassLoader`, `HttpSource`, `ParsedHttpSource`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `Injekt` shim, `AndroidCookieJar`, `OkHttp`, `Jsoup`, `RxJava 1`, `kotlinx-serialization-json`, `androidx.preference`, plus user-supplied `index.min.json` repo browser & Android installer handoff
+- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `UncaughtExceptionInterceptor`, `UserAgentInterceptor`, pass-through `CloudflareInterceptor`, `Injekt` (`InjektKt.getInjekt()` + `FullTypeReference`), `OkHttp 5.3.0` + `okhttp-brotli` + `okhttp-zstd`, `kotlinx-serialization-json 1.9.0` + `-okio`, `Jsoup`, `RxJava 1`, `androidx.preference`, plus user-supplied `index.min.json` repo browser & Android installer handoff
 - Zero built-in sources, zero default repo URLs, no anti-bot bypass (manual in-app `WebView` only)
 
 ## License

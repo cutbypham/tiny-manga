@@ -169,6 +169,29 @@ class MainActivity : AppCompatActivity() {
         tabExtensions.setOnClickListener {
             startActivity(Intent(this, ExtensionsActivity::class.java))
         }
+
+        handleAutoOpen(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleAutoOpen(intent)
+    }
+
+    private fun handleAutoOpen(intent: Intent?) {
+        val target = intent?.getStringExtra("auto_open")?.trim() ?: return
+        if (target.isEmpty()) return
+        val exts = ExtensionHost.listInstalled(this)
+        val match = exts.flatMap { it.sources }
+            .firstOrNull { it.name.contains(target, ignoreCase = true) }
+        if (match != null) {
+            startActivity(Intent(this, BrowseActivity::class.java).apply {
+                putExtra(BrowseActivity.EXTRA_SOURCE_ID, match.id)
+                putExtra(BrowseActivity.EXTRA_SOURCE_NAME, match.name)
+            })
+        } else {
+            Toast.makeText(this, "No extension matching \"$target\"", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onResume() {

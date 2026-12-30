@@ -53,11 +53,13 @@ class BrowseActivity : AppCompatActivity() {
         btnLoadMore = findViewById(R.id.btnBrowseMore)
 
         val httpSrc = source as? HttpSource
+        val sourceClient = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+        val sourceHeaders = runCatching { httpSrc?.headers }.getOrNull()
         val rv = findViewById<RecyclerView>(R.id.rvBrowse)
         adapter = MangaGridAdapter(
             executor = executor,
-            client = httpSrc?.client ?: NetworkHelper.client,
-            headers = httpSrc?.headers
+            client = sourceClient,
+            headers = sourceHeaders
         ) { manga ->
             startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                 putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
@@ -108,12 +110,13 @@ class BrowseActivity : AppCompatActivity() {
 
         executor.execute {
             val result = runCatching {
-                val obs = if (currentQuery.isBlank()) {
-                    src.fetchPopularManga(page)
-                } else {
-                    src.fetchSearchManga(page, currentQuery, src.getFilterList())
+                kotlinx.coroutines.runBlocking {
+                    if (currentQuery.isBlank()) {
+                        src.getPopularManga(page)
+                    } else {
+                        src.getSearchManga(page, currentQuery, src.getFilterList())
+                    }
                 }
-                obs.toBlocking().first()
             }
             runOnUiThread {
                 val mp = result.getOrNull()

@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.source.model
 
+import kotlinx.serialization.json.JsonObject
+
 enum class UpdateStrategy {
     ALWAYS_UPDATE,
     ONLY_FETCH_ONCE
@@ -16,6 +18,7 @@ interface SManga {
     var thumbnail_url: String?
     var update_strategy: UpdateStrategy
     var initialized: Boolean
+    var memo: JsonObject?
 
     companion object {
         const val UNKNOWN = 0
@@ -41,6 +44,7 @@ class SMangaImpl : SManga {
     override var thumbnail_url: String? = null
     override var update_strategy: UpdateStrategy = UpdateStrategy.ALWAYS_UPDATE
     override var initialized: Boolean = false
+    override var memo: JsonObject? = null
 }
 
 interface SChapter {
@@ -49,6 +53,7 @@ interface SChapter {
     var date_upload: Long
     var chapter_number: Float
     var scanlator: String?
+    var memo: JsonObject?
 
     companion object {
         fun create(): SChapter = SChapterImpl()
@@ -61,6 +66,7 @@ class SChapterImpl : SChapter {
     override var date_upload: Long = 0L
     override var chapter_number: Float = -1f
     override var scanlator: String? = null
+    override var memo: JsonObject? = null
 }
 
 class Page(

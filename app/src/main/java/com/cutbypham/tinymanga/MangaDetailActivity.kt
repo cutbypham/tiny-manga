@@ -158,8 +158,12 @@ class MangaDetailActivity : AppCompatActivity() {
 
         tvStatus.text = "Loading chapters..."
         executor.execute {
-            val details = runCatching { source.fetchMangaDetails(manga).toBlocking().first() }.getOrNull()
-            val chaptersRes = runCatching { source.fetchChapterList(manga).toBlocking().first() }
+            val details = runCatching {
+                kotlinx.coroutines.runBlocking { source.getMangaDetails(manga) }
+            }.getOrNull()
+            val chaptersRes = runCatching {
+                kotlinx.coroutines.runBlocking { source.getChapterList(manga) }
+            }
             runOnUiThread {
                 if (details?.description?.isNotBlank() == true) {
                     tvDesc.text = details.description
