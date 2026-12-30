@@ -17,6 +17,7 @@ interface ComicSource : Closeable {
     val title: String
     val pageCount: Int
     fun openPageStream(index: Int): InputStream?
+    fun readPageBytes(index: Int): ByteArray? = openPageStream(index)?.use { it.readBytes() }
 }
 
 object ComicSourceLoader {

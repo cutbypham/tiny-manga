@@ -54,15 +54,19 @@ object ImageCache {
         }
     }
 
+    fun getMemoryCover(url: String): Bitmap? {
+        if (url.isBlank()) return null
+        return coverMemCache.get(url)?.takeIf { !it.isRecycled }
+    }
+
     fun loadCoverBitmap(
         context: Context,
         url: String,
-        targetWidth: Int = 280,
+        targetWidth: Int = 480,
         client: okhttp3.OkHttpClient = NetworkHelper.client,
         headers: okhttp3.Headers? = null
     ): Bitmap? {
-        val memKey = "$url@$targetWidth"
-        coverMemCache.get(memKey)?.takeIf { !it.isRecycled }?.let { return it }
+        coverMemCache.get(url)?.takeIf { !it.isRecycled }?.let { return it }
 
         val cached = getBytes(context, "covers", url)
         val bytes = cached ?: runCatching {
@@ -82,15 +86,16 @@ object ImageCache {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0) return null
 
+        val decodeTarget = maxOf(targetWidth, 480)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= targetWidth) sample *= 2
+        while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }
             .getOrNull()
-            ?.also { coverMemCache.put(memKey, it) }
+            ?.also { coverMemCache.put(url, it) }
     }
 
     fun cacheSizeBytes(context: Context): Long {
@@ -101,6 +106,7 @@ object ImageCache {
 
     fun clearAll(context: Context) {
         coverMemCache.evictAll()
+        PageListCache.clearAll(context)
         runCatching {
             File(context.cacheDir, "img_cache").deleteRecursively()
         }

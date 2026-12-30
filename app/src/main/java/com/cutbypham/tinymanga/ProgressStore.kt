@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.File
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.Executors
 
 data class ReadingProgress(
     val id: String,
@@ -31,6 +32,9 @@ object ProgressStore {
     private const val KEY_SYNC_URI = "sync_json_uri"
     private const val LOCAL_FILE = "progress.json"
     private const val FORMAT_VERSION = 1
+
+    @Volatile private var memCache: Map<String, ReadingProgress>? = null
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     const val MODE_VERTICAL = "vertical"
     const val MODE_RTL = "rtl"
@@ -60,17 +64,35 @@ object ProgressStore {
 
     private fun localFile(context: Context): File = File(context.filesDir, LOCAL_FILE)
 
+    @Synchronized
     fun loadAll(context: Context): Map<String, ReadingProgress> {
+        memCache?.let { return it }
         val merged = mutableMapOf<String, ReadingProgress>()
-        val local = readFromFile(localFile(context))
-        mergeInto(merged, local)
+        mergeInto(merged, readFromFile(localFile(context)))
+        val snapshot = merged.toMap()
+        memCache = snapshot
+        return snapshot
+    }
 
-        val syncUri = getSyncUri(context)
-        if (syncUri != null) {
-            val remote = readFromUri(context, syncUri)
-            mergeInto(merged, remote)
+    fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
+        val syncUri = getSyncUri(context) ?: return
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val remote = readFromUri(appCtx, syncUri)
+            if (remote.isEmpty()) return@execute
+            var changed = false
+            synchronized(this) {
+                val base = (memCache ?: readFromFile(localFile(appCtx))).toMutableMap()
+                val before = base.toMap()
+                mergeInto(base, remote)
+                if (base != before) {
+                    memCache = base.toMap()
+                    writeAtomic(localFile(appCtx), serialize(base))
+                    changed = true
+                }
+            }
+            if (changed) onUpdated()
         }
-        return merged
     }
 
     fun save(context: Context, entry: ReadingProgress) {
@@ -101,14 +123,18 @@ object ProgressStore {
     }
 
     private fun writeAll(context: Context, current: Map<String, ReadingProgress>) {
-        val json = serialize(current)
-        writeAtomic(localFile(context), json)
-
-        val syncUri = getSyncUri(context)
-        if (syncUri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
+        val snapshot = current.toMap()
+        memCache = snapshot
+        val appCtx = context.applicationContext
+        val json = serialize(snapshot)
+        ioExecutor.execute {
+            writeAtomic(localFile(appCtx), json)
+            val syncUri = getSyncUri(appCtx)
+            if (syncUri != null) {
+                runCatching {
+                    appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
                 }
             }
         }

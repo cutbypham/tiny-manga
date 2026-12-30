@@ -35,10 +35,35 @@ object ExtensionHost {
     private val sourceCache = java.util.concurrent.ConcurrentHashMap<Long, Source>()
     @Volatile private var hasScanned = false
     @Volatile private var lastExtensions: List<InstalledExtension> = emptyList()
+    private val preloadStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     var pendingManga: eu.kanade.tachiyomi.source.model.SManga? = null
     var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
     var pendingChapters: List<eu.kanade.tachiyomi.source.model.SChapter> = emptyList()
+
+    fun preloadAsync(context: Context) {
+        if (!preloadStarted.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        Thread {
+            runCatching { listInstalled(appCtx, forceRefresh = false) }
+        }.apply {
+            isDaemon = true
+            name = "tiny-manga-ext-preload"
+            start()
+        }
+    }
+
+    fun getCachedSource(id: Long, fallbackName: String? = null): Source? {
+        sourceCache[id]?.let { return it }
+        if (!fallbackName.isNullOrBlank()) {
+            return sourceCache.values.firstOrNull {
+                it.name.equals(fallbackName, ignoreCase = true) && it.lang.equals("en", ignoreCase = true)
+            } ?: sourceCache.values.firstOrNull {
+                it.name.equals(fallbackName, ignoreCase = true)
+            }
+        }
+        return null
+    }
 
     fun getSource(id: Long, context: Context? = null, fallbackName: String? = null): Source? {
         sourceCache[id]?.let { return it }

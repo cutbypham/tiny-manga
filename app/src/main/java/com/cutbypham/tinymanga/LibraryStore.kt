@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.Executors
 
 data class LibraryEntry(
     val id: String,
@@ -31,6 +32,9 @@ object LibraryStore {
     private const val LOCAL_FILE = "library.json"
     private const val FORMAT_VERSION = 1
 
+    @Volatile private var memCache: Map<String, LibraryEntry>? = null
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
     fun getSyncUri(context: Context): Uri? {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LIBRARY_SYNC_URI, null) ?: return null
@@ -46,14 +50,35 @@ object LibraryStore {
 
     private fun localFile(context: Context): File = File(context.filesDir, LOCAL_FILE)
 
+    @Synchronized
     fun loadAll(context: Context): Map<String, LibraryEntry> {
+        memCache?.let { return it }
         val merged = mutableMapOf<String, LibraryEntry>()
         mergeInto(merged, readFromFile(localFile(context)))
-        val syncUri = getSyncUri(context)
-        if (syncUri != null) {
-            mergeInto(merged, readFromUri(context, syncUri))
+        val snapshot = merged.toMap()
+        memCache = snapshot
+        return snapshot
+    }
+
+    fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
+        val syncUri = getSyncUri(context) ?: return
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val remote = readFromUri(appCtx, syncUri)
+            if (remote.isEmpty()) return@execute
+            var changed = false
+            synchronized(this) {
+                val base = (memCache ?: readFromFile(localFile(appCtx))).toMutableMap()
+                val before = base.toMap()
+                mergeInto(base, remote)
+                if (base != before) {
+                    memCache = base.toMap()
+                    writeAtomic(localFile(appCtx), serialize(base))
+                    changed = true
+                }
+            }
+            if (changed) onUpdated()
         }
-        return merged
     }
 
     fun isFavorite(context: Context, id: String): Boolean = loadAll(context).containsKey(id)
@@ -172,13 +197,18 @@ object LibraryStore {
     }
 
     private fun writeAll(context: Context, map: Map<String, LibraryEntry>) {
-        val json = serialize(map)
-        writeAtomic(localFile(context), json)
-        val syncUri = getSyncUri(context)
-        if (syncUri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
+        val snapshot = map.toMap()
+        memCache = snapshot
+        val appCtx = context.applicationContext
+        val json = serialize(snapshot)
+        ioExecutor.execute {
+            writeAtomic(localFile(appCtx), json)
+            val syncUri = getSyncUri(appCtx)
+            if (syncUri != null) {
+                runCatching {
+                    appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
                 }
             }
         }

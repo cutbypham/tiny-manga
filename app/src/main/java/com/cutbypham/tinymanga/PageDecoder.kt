@@ -13,13 +13,13 @@ object PageDecoder {
 
     fun decode(source: ComicSource, index: Int, targetWidth: Int): Bitmap? {
         val bytes = runCatching {
-            source.openPageStream(index)?.use { it.readBytes() }
+            source.readPageBytes(index)
         }.getOrNull() ?: return null
 
         val bounds = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
         }
-        BitmapFactory.decodeStream(ByteArrayInputStream(bytes), null, bounds)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val sampleSize = calculateInSampleSize(
@@ -34,7 +34,7 @@ object PageDecoder {
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         return runCatching {
-            BitmapFactory.decodeStream(ByteArrayInputStream(bytes), null, opts)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         }.getOrNull()
     }
 

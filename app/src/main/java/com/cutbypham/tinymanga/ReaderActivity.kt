@@ -3,6 +3,8 @@ package com.cutbypham.tinymanga
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.util.LruCache
 import android.util.SparseIntArray
 import android.view.KeyEvent
@@ -26,6 +28,7 @@ import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ReaderActivity : AppCompatActivity() {
 
@@ -61,7 +64,10 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
 
-    private val decodeExecutor = Executors.newFixedThreadPool(2)
+    private val decodeExecutor = Executors.newFixedThreadPool(4)
+    private val prefetchExecutor = Executors.newFixedThreadPool(2)
+    private var openStartMs: Long = 0L
+    private val firstPageLogged = AtomicBoolean(false)
     private var source: ComicSource? = null
     private var seriesId: String = "untitled"
     private var seriesTitle: String = "tiny-manga"
@@ -247,6 +253,8 @@ class ReaderActivity : AppCompatActivity() {
         lastOpenChapterMemo = chapterMemo
         lastOpenUri = uri
         lastOpenIsTree = isTree
+        openStartMs = SystemClock.elapsedRealtime()
+        firstPageLogged.set(false)
 
         showMessage("Opening $chapterLabel...", allowRetry = false)
         source?.close()
@@ -288,6 +296,10 @@ class ReaderActivity : AppCompatActivity() {
                 source = comic
                 seriesTitle = mangaTitle.ifBlank { comic.title }
                 seriesId = ProgressStore.normalizeId(seriesTitle)
+                Log.i(
+                    "TinyMangaPerf",
+                    "ReaderPageList: ${SystemClock.elapsedRealtime() - openStartMs}ms (${comic.pageCount} pages, cached=${(comic as? OnlineComicSource)?.pageListFromCache})"
+                )
 
                 if (isOnline && !chapterUrl.isNullOrBlank()) {
                     LibraryStore.markChapterRead(
@@ -378,6 +390,7 @@ class ReaderActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         decodeExecutor.shutdownNow()
+        prefetchExecutor.shutdownNow()
         pageCache.evictAll()
         source?.close()
         source = null
@@ -593,6 +606,12 @@ class ReaderActivity : AppCompatActivity() {
                             }
                         }
                         holder.imageView.setImageBitmap(bmp)
+                        if (firstPageLogged.compareAndSet(false, true)) {
+                            Log.i(
+                                "TinyMangaPerf",
+                                "ReaderFirstPage: ${SystemClock.elapsedRealtime() - openStartMs}ms (pageListCached=${(source as? OnlineComicSource)?.pageListFromCache})"
+                            )
+                        }
                     }
                 }
                 schedulePrefetch(position)
@@ -601,9 +620,10 @@ class ReaderActivity : AppCompatActivity() {
 
         private fun schedulePrefetch(position: Int) {
             val online = source as? OnlineComicSource ?: return
-            decodeExecutor.execute {
+            prefetchExecutor.execute {
                 online.prefetch(position + 1)
                 online.prefetch(position + 2)
+                online.prefetch(position + 3)
             }
         }
 

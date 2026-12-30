@@ -58,6 +58,7 @@ object KomikkuBackupImporter {
                 val readUniqueKeys = mutableSetOf<String>()
                 val readUrls = mutableSetOf<String>()
                 val readKeys = mutableSetOf<String>()
+                val rawBackupChapters = mutableListOf<eu.kanade.tachiyomi.source.model.SChapter>()
                 val chapterNames = mutableMapOf<String, String>()
                 val chapterPages = mutableMapOf<String, Int>()
                 var latestReadMs = 0L
@@ -77,19 +78,34 @@ object KomikkuBackupImporter {
                         f2 == 16 && w2 == 2 -> {
                             var cu = ""
                             var cn = ""
+                            var scan = ""
                             var rd = false
                             var lp = 0
+                            var dateUpload = 0L
                             var chNum = -1f
                             parseMessage(bytes, s2, e2) { f3, w3, v3, s3, e3 ->
                                 if (f3 == 1 && w3 == 2) cu = bytes.decodeToString(s3, e3)
                                 if (f3 == 2 && w3 == 2) cn = bytes.decodeToString(s3, e3)
+                                if (f3 == 3 && w3 == 2) scan = bytes.decodeToString(s3, e3)
                                 if (f3 == 4 && w3 == 0) rd = v3 != 0L
                                 if (f3 == 6 && w3 == 0) lp = v3.toInt().coerceAtLeast(0)
+                                if (f3 == 7 && w3 == 0) dateUpload = v3
                                 if (f3 == 9 && w3 == 5 && e3 - s3 == 4) {
                                     chNum = java.nio.ByteBuffer.wrap(bytes, s3, 4)
                                         .order(java.nio.ByteOrder.LITTLE_ENDIAN)
                                         .float
                                 }
+                            }
+                            if (cu.isNotBlank()) {
+                                rawBackupChapters.add(
+                                    eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                                        this.url = cu
+                                        this.name = cn
+                                        this.scanlator = scan.ifBlank { null }
+                                        this.date_upload = dateUpload
+                                        this.chapter_number = chNum
+                                    }
+                                )
                             }
                             val canon = SourceChapterFetcher.canonicalChapterKey(cn, chNum)
                             uniqueChapterKeys.add(canon)
@@ -131,6 +147,21 @@ object KomikkuBackupImporter {
                     } else nowIso
 
                     if (isFavorite) {
+                        if (rawBackupChapters.isNotEmpty() && url.isNotBlank()) {
+                            val (deduped, _) = SourceChapterFetcher.deduplicateChapters(rawBackupChapters, readUrls, readKeys)
+                            ChapterCache.save(
+                                context = context,
+                                sourceId = sourceId,
+                                mangaUrl = url,
+                                data = CachedMangaChapters(
+                                    fetchedAtMs = 0L, // Instant first open; refreshes silently in background
+                                    rawCount = rawBackupChapters.size,
+                                    description = null,
+                                    thumbnailUrl = thumb,
+                                    chapters = deduped
+                                )
+                            )
+                        }
                         importedLibrary[id] = LibraryEntry(
                             id = id,
                             title = title,

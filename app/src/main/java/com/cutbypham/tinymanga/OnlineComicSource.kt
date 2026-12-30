@@ -8,11 +8,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Streams chapter pages from a user-installed HttpSource extension
- * into the same ComicSource interface used by local CBZ/folder reading,
- * backed by ImageCache disk caching and optional prefetching.
+ * into the ComicSource interface, backed by PageListCache, ImageCache,
+ * in-flight request deduplication, and zero-copy byte decoding.
  */
 class OnlineComicSource(
     private val appContext: Context,
@@ -24,21 +25,33 @@ class OnlineComicSource(
 ) : ComicSource {
 
     private val pages: List<Page>
+    private val pageLocks = ConcurrentHashMap<Int, Any>()
+    val pageListFromCache: Boolean
 
     init {
-        val chapter = SChapter.create().apply {
-            url = chapterUrl
-            name = chapterName
-            if (!chapterMemoJson.isNullOrBlank()) {
-                memo = runCatching {
-                    kotlinx.serialization.json.Json.parseToJsonElement(chapterMemoJson)
-                        as? kotlinx.serialization.json.JsonObject
-                }.getOrNull()
+        val cached = PageListCache.load(appContext, source.id, chapterUrl)
+        if (cached != null && cached.isNotEmpty()) {
+            pages = cached
+            pageListFromCache = true
+        } else {
+            val chapter = SChapter.create().apply {
+                url = chapterUrl
+                name = chapterName
+                if (!chapterMemoJson.isNullOrBlank()) {
+                    memo = runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(chapterMemoJson)
+                            as? kotlinx.serialization.json.JsonObject
+                    }.getOrNull()
+                }
             }
-        }
-        pages = runBlocking {
-            withTimeout(25_000L) {
-                source.getPageList(chapter)
+            pages = runBlocking {
+                withTimeout(25_000L) {
+                    source.getPageList(chapter)
+                }
+            }
+            pageListFromCache = false
+            if (pages.isNotEmpty()) {
+                PageListCache.save(appContext, source.id, chapterUrl, pages)
             }
         }
     }
@@ -48,27 +61,30 @@ class OnlineComicSource(
 
     private fun resolveBytes(index: Int): ByteArray? {
         val page = pages.getOrNull(index) ?: return null
-        if (page.imageUrl.isNullOrBlank()) {
-            page.imageUrl = runCatching {
+        val lock = pageLocks.computeIfAbsent(index) { Any() }
+        synchronized(lock) {
+            if (page.imageUrl.isNullOrBlank()) {
+                page.imageUrl = runCatching {
+                    runBlocking {
+                        withTimeout(25_000L) {
+                            source.getImageUrl(page)
+                        }
+                    }
+                }.getOrNull()
+            }
+            val imageUrl = page.imageUrl?.takeIf { it.isNotBlank() } ?: return null
+            ImageCache.getBytes(appContext, "pages", imageUrl)?.let { return it }
+            return runCatching {
                 runBlocking {
                     withTimeout(25_000L) {
-                        source.getImageUrl(page)
+                        source.getImage(page).use { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.bytes()
+                        }
                     }
                 }
-            }.getOrNull()
-        }
-        val imageUrl = page.imageUrl?.takeIf { it.isNotBlank() } ?: return null
-        ImageCache.getBytes(appContext, "pages", imageUrl)?.let { return it }
-        return runCatching {
-            runBlocking {
-                withTimeout(25_000L) {
-                    source.getImage(page).use { resp ->
-                        if (!resp.isSuccessful) null else resp.body?.bytes()
-                    }
-                }
+            }.getOrNull()?.also { bytes ->
+                ImageCache.putBytes(appContext, "pages", imageUrl, bytes)
             }
-        }.getOrNull()?.also { bytes ->
-            ImageCache.putBytes(appContext, "pages", imageUrl, bytes)
         }
     }
 
@@ -76,6 +92,8 @@ class OnlineComicSource(
         if (index !in pages.indices) return
         resolveBytes(index)
     }
+
+    override fun readPageBytes(index: Int): ByteArray? = resolveBytes(index)
 
     override fun openPageStream(index: Int): InputStream? {
         val bytes = resolveBytes(index) ?: return null

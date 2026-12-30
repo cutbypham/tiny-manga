@@ -221,10 +221,7 @@ class MainActivity : AppCompatActivity() {
             executor = executor,
             columns = libColumns,
             onClick = { entry -> openLibraryEntry(entry) },
-            onPlayClick = { entry ->
-                Toast.makeText(this, "Resuming ${entry.title}...", Toast.LENGTH_SHORT).show()
-                openLibraryEntry(entry, autoResume = true)
-            },
+            onPlayClick = { entry -> quickPlayLibraryEntry(entry, autoShowHud = false) },
             onLongClick = { entry -> showLibraryMenu(entry) }
         )
         rvLibrary.layoutManager = GridLayoutManager(this, libColumns)
@@ -374,6 +371,18 @@ class MainActivity : AppCompatActivity() {
                 "browse", "extensions" -> switchTab(Tab.BROWSE)
                 "more", "local" -> switchTab(Tab.MORE)
             }
+        }
+
+        intent.getStringExtra("auto_quick_play")?.trim()?.takeIf { it.isNotEmpty() }?.let { query ->
+            val entry = LibraryStore.loadAll(this).values.firstOrNull {
+                it.title.contains(query, ignoreCase = true)
+            }
+            if (entry != null) {
+                quickPlayLibraryEntry(entry, autoShowHud = intent.getBooleanExtra("auto_show_hud", false))
+            } else {
+                Toast.makeText(this, "No library entry matching \"$query\"", Toast.LENGTH_LONG).show()
+            }
+            return
         }
 
         intent.getStringExtra("auto_library_title")?.trim()?.takeIf { it.isNotEmpty() }?.let { query ->
@@ -657,6 +666,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun quickPlayLibraryEntry(entry: LibraryEntry, autoShowHud: Boolean) {
+        val cached = ChapterCache.load(this, entry.sourceId, entry.mangaUrl)
+        if (cached != null && cached.chapters.isNotEmpty()) {
+            val target = SourceChapterFetcher.pickResumeChapter(cached.chapters) {
+                SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, entry.readChapterKeys)
+            }
+            if (target != null) {
+                val realIdx = cached.chapters.indexOf(target).coerceAtLeast(0)
+                val urls = ArrayList(cached.chapters.map { it.url })
+                val names = ArrayList(cached.chapters.map { it.name })
+                val memos = ArrayList(cached.chapters.map { it.memo?.toString() ?: "" })
+                startActivity(Intent(this, ReaderActivity::class.java).apply {
+                    putExtra(ReaderActivity.EXTRA_SOURCE_ID, entry.sourceId)
+                    putExtra(ReaderActivity.EXTRA_SOURCE_NAME, entry.sourceName)
+                    putExtra(ReaderActivity.EXTRA_MANGA_URL, entry.mangaUrl)
+                    putExtra(ReaderActivity.EXTRA_MANGA_THUMB, entry.thumbnailUrl ?: "")
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_URL, target.url)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, target.name)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, target.memo?.toString() ?: "")
+                    putExtra(ReaderActivity.EXTRA_MANGA_TITLE, entry.title)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
+                    if (autoShowHud) putExtra("auto_show_hud", true)
+                })
+                return
+            }
+        }
+        Toast.makeText(this, "Resuming ${entry.title}...", Toast.LENGTH_SHORT).show()
+        openLibraryEntry(entry, autoResume = true, autoShowHud = autoShowHud)
+    }
+
     private fun openLibraryEntry(
         entry: LibraryEntry,
         autoResume: Boolean = false,
@@ -754,6 +796,18 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val allReadKeys = entry.readChapterKeys + res.discoveredReadKeys
+                ChapterCache.save(
+                    context = applicationContext,
+                    sourceId = entry.sourceId,
+                    mangaUrl = entry.mangaUrl,
+                    data = CachedMangaChapters(
+                        fetchedAtMs = System.currentTimeMillis(),
+                        rawCount = res.rawCount,
+                        description = res.mangaDetails?.description,
+                        thumbnailUrl = res.mangaDetails?.thumbnail_url ?: entry.thumbnailUrl,
+                        chapters = res.chapters
+                    )
+                )
                 val unreadNow = res.chapters.count {
                     !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, allReadKeys)
                 }
@@ -816,6 +870,18 @@ class MainActivity : AppCompatActivity() {
                             }.getOrNull()
                             if (res != null) {
                                 val allReadKeys = entry.readChapterKeys + res.discoveredReadKeys
+                                ChapterCache.save(
+                                    context = applicationContext,
+                                    sourceId = entry.sourceId,
+                                    mangaUrl = entry.mangaUrl,
+                                    data = CachedMangaChapters(
+                                        fetchedAtMs = System.currentTimeMillis(),
+                                        rawCount = res.rawCount,
+                                        description = res.mangaDetails?.description,
+                                        thumbnailUrl = res.mangaDetails?.thumbnail_url ?: entry.thumbnailUrl,
+                                        chapters = res.chapters
+                                    )
+                                )
                                 val unreadNow = res.chapters.count {
                                     !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, allReadKeys)
                                 }
@@ -862,6 +928,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+        LibraryStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
+        ProgressStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
     }
 
     override fun onDestroy() {
@@ -1071,19 +1139,24 @@ class MainActivity : AppCompatActivity() {
             holder.playBtn.visibility = View.VISIBLE
             holder.playBtn.setOnClickListener { onPlayClick(item) }
 
-            holder.cover.setImageBitmap(null)
             holder.cover.tag = item.thumbnailUrl
             val thumb = item.thumbnailUrl
-            if (!thumb.isNullOrBlank()) {
-                val ctx = holder.itemView.context.applicationContext
-                executor.execute {
-                    val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
-                    val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
-                    val headers = runCatching { httpSrc?.headers }.getOrNull()
-                    val bmp = ImageCache.loadCoverBitmap(ctx, thumb, if (columns == 2) 480 else 320, client, headers)
-                    holder.cover.post {
-                        if (holder.cover.tag == thumb && bmp != null) {
-                            holder.cover.setImageBitmap(bmp)
+            val memBmp = if (!thumb.isNullOrBlank()) ImageCache.getMemoryCover(thumb) else null
+            if (memBmp != null) {
+                holder.cover.setImageBitmap(memBmp)
+            } else {
+                holder.cover.setImageBitmap(null)
+                if (!thumb.isNullOrBlank()) {
+                    val ctx = holder.itemView.context.applicationContext
+                    executor.execute {
+                        val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
+                        val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                        val headers = runCatching { httpSrc?.headers }.getOrNull()
+                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
+                        holder.cover.post {
+                            if (holder.cover.tag == thumb && bmp != null) {
+                                holder.cover.setImageBitmap(bmp)
+                            }
                         }
                     }
                 }

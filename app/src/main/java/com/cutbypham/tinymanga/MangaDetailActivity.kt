@@ -3,6 +3,7 @@ package com.cutbypham.tinymanga
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -40,6 +41,8 @@ class MangaDetailActivity : AppCompatActivity() {
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val prewarmExecutor = Executors.newSingleThreadExecutor()
+    private var openStartMs: Long = 0L
     private lateinit var tvStatus: TextView
     private lateinit var tvSource: TextView
     private lateinit var tvHeroMeta: TextView
@@ -71,6 +74,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openStartMs = SystemClock.elapsedRealtime()
         setContentView(R.layout.activity_manga_detail)
 
         sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
@@ -105,7 +109,8 @@ class MangaDetailActivity : AppCompatActivity() {
         readKeys = savedEntry?.readChapterKeys?.toMutableSet() ?: mutableSetOf()
         lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
 
-        source = ExtensionHost.getSource(sourceId, this, sourceName)
+        // Non-blocking O(1) lookup; falls back to background load inside loadChapters()
+        source = ExtensionHost.getCachedSource(sourceId, sourceName)
         if (sourceName.isBlank()) {
             sourceName = source?.name.orEmpty()
         }
@@ -227,7 +232,42 @@ class MangaDetailActivity : AppCompatActivity() {
         }
 
         loadCover()
-        loadChapters()
+
+        val cached = ChapterCache.load(this, sourceId, mangaUrl)
+        if (cached != null && cached.chapters.isNotEmpty()) {
+            if (!cached.description.isNullOrBlank() && tvDesc.text.isNullOrBlank()) {
+                tvDesc.text = cached.description
+                tvDesc.visibility = View.VISIBLE
+            }
+            if (!cached.thumbnailUrl.isNullOrBlank() && thumbUrl.isNullOrBlank()) {
+                thumbUrl = cached.thumbnailUrl
+                loadCover()
+            }
+            lastRawCount = cached.rawCount
+            loadedChapters = cached.chapters
+            refreshChapterUi()
+            Log.i(
+                "TinyMangaPerf",
+                "DetailReady(cached): ${SystemClock.elapsedRealtime() - openStartMs}ms (${loadedChapters.size} ch)"
+            )
+            if (intent.getBooleanExtra("auto_resume", false)) {
+                intent.removeExtra("auto_resume")
+                val target = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
+                if (target != null) {
+                    openChapter(
+                        target,
+                        loadedChapters.indexOf(target),
+                        autoShowHud = intent.getBooleanExtra("auto_show_hud", false)
+                    )
+                }
+            }
+            prewarmResumeChapter()
+            if (!ChapterCache.isFresh(cached)) {
+                loadChapters(silentRefresh = true)
+            }
+        } else {
+            loadChapters(silentRefresh = false)
+        }
     }
 
     override fun onResume() {
@@ -258,12 +298,17 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private fun loadCover() {
         val coverUrl = thumbUrl ?: return
+        ImageCache.getMemoryCover(coverUrl)?.let { bmp ->
+            ivCover.setImageBitmap(bmp)
+            ivCover.visibility = View.VISIBLE
+            return
+        }
         executor.execute {
-            val httpSrc = source as? HttpSource
+            val httpSrc = (source ?: ExtensionHost.getCachedSource(sourceId, sourceName)) as? HttpSource
             val bmp = ImageCache.loadCoverBitmap(
                 context = applicationContext,
                 url = coverUrl,
-                targetWidth = 240,
+                targetWidth = 480,
                 client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client,
                 headers = runCatching { httpSrc?.headers }.getOrNull()
             )
@@ -276,16 +321,49 @@ class MangaDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadChapters() {
-        val src = source
-        if (src == null) {
-            tvStatus.text = "Source not available."
-            btnRetry.visibility = View.GONE
-            return
+    private fun prewarmResumeChapter() {
+        val target = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) } ?: return
+        val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, target.name)
+        if (offlineFile.exists() && offlineFile.length() > 0L) return
+        val appCtx = applicationContext
+        prewarmExecutor.execute {
+            runCatching {
+                val httpSrc = ((source as? HttpSource) ?: ExtensionHost.getHttpSource(sourceId, appCtx, sourceName)) ?: return@execute
+                source = httpSrc
+                val comic = OnlineComicSource(
+                    appContext = appCtx,
+                    source = httpSrc,
+                    title = mangaTitle,
+                    chapterUrl = target.url,
+                    chapterName = target.name,
+                    chapterMemoJson = target.memo?.toString()
+                )
+                comic.prefetch(0)
+                comic.prefetch(1)
+                comic.close()
+            }
         }
+    }
+
+    private fun loadChapters(silentRefresh: Boolean = false) {
         btnRetry.visibility = View.GONE
-        tvStatus.text = "Loading chapters..."
+        if (!silentRefresh) {
+            tvStatus.text = if (loadedChapters.isEmpty()) "Loading chapters..." else "${loadedChapters.size} chapters · refreshing..."
+        }
         executor.execute {
+            val src = source ?: ExtensionHost.getSource(sourceId, applicationContext, sourceName)?.also {
+                source = it
+                if (sourceName.isBlank()) sourceName = it.name
+            }
+            if (src == null) {
+                runOnUiThread {
+                    if (!silentRefresh) {
+                        tvStatus.text = "Source not available."
+                        btnRetry.visibility = View.GONE
+                    }
+                }
+                return@execute
+            }
             val chaptersRes = runCatching {
                 SourceChapterFetcher.fetch(src, manga, readUrls.toSet(), readKeys.toSet())
             }
@@ -299,12 +377,14 @@ class MangaDetailActivity : AppCompatActivity() {
             runOnUiThread {
                 val res = chaptersRes.getOrNull()
                 if (res == null) {
-                    var err = chaptersRes.exceptionOrNull()
-                    if (err is InvocationTargetException && err.targetException != null) {
-                        err = err.targetException
+                    if (!silentRefresh) {
+                        var err = chaptersRes.exceptionOrNull()
+                        if (err is InvocationTargetException && err.targetException != null) {
+                            err = err.targetException
+                        }
+                        tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                        btnRetry.visibility = View.VISIBLE
                     }
-                    tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
-                    btnRetry.visibility = View.VISIBLE
                     return@runOnUiThread
                 }
                 val details = res.mangaDetails
@@ -319,6 +399,20 @@ class MangaDetailActivity : AppCompatActivity() {
                 readKeys.addAll(res.discoveredReadKeys)
                 lastRawCount = res.rawCount
                 loadedChapters = res.chapters
+
+                ChapterCache.save(
+                    context = applicationContext,
+                    sourceId = sourceId,
+                    mangaUrl = mangaUrl,
+                    data = CachedMangaChapters(
+                        fetchedAtMs = System.currentTimeMillis(),
+                        rawCount = res.rawCount,
+                        description = details?.description ?: tvDesc.text?.toString()?.ifBlank { null },
+                        thumbnailUrl = thumbUrl,
+                        chapters = res.chapters
+                    )
+                )
+
                 val unreadNow = loadedChapters.count { !isChapterRead(it) }
                 if (LibraryStore.isFavorite(this, seriesId)) {
                     LibraryStore.syncChapterStats(
@@ -331,6 +425,13 @@ class MangaDetailActivity : AppCompatActivity() {
                     )
                 }
                 refreshChapterUi()
+                if (!silentRefresh) {
+                    Log.i(
+                        "TinyMangaPerf",
+                        "DetailReady(network): ${SystemClock.elapsedRealtime() - openStartMs}ms (${loadedChapters.size} ch)"
+                    )
+                }
+                prewarmResumeChapter()
 
                 if (intent.getBooleanExtra("auto_resume", false) && loadedChapters.isNotEmpty()) {
                     intent.removeExtra("auto_resume")
@@ -522,6 +623,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         executor.shutdownNow()
+        prewarmExecutor.shutdownNow()
         super.onDestroy()
     }
 
