@@ -250,7 +250,12 @@ class MainActivity : AppCompatActivity() {
             onExtClick = { ext -> openExtension(ext) },
             onSettingsClick = { ext -> openExtensionSettings(ext) },
             onUninstallClick = { ext -> uninstallExtension(ext) },
-            onInstallClick = { item -> downloadAndInstall(item) }
+            onInstallClick = { item -> downloadAndInstall(item) },
+            onWebClick = { url ->
+                startActivity(Intent(this, WebViewActivity::class.java).apply {
+                    putExtra(WebViewActivity.EXTRA_URL, url)
+                })
+            }
         )
         globalSearchAdapter = GlobalSearchAdapter(executor) { hit -> openSearchHit(hit) }
         rvBrowseTab.layoutManager = LinearLayoutManager(this)
@@ -622,6 +627,7 @@ class MainActivity : AppCompatActivity() {
         if (ExtensionRepoClient.getRepos(this).isEmpty()) return
         if (!forceRefresh && cachedRepoExtensions.isNotEmpty()) return
         repoLoading = true
+        if (currentTab == Tab.BROWSE && !globalSearchActive) refreshUi()
         executor.execute {
             val list = ExtensionRepoClient.fetchAllCached(applicationContext, forceRefresh)
             runOnUiThread {
@@ -683,7 +689,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRepoDialog() {
         val repos = ExtensionRepoClient.getRepos(this)
-        val options = mutableListOf("Add repo URL (index.min.json)")
+        val options = mutableListOf("Add repo URL (index.pb / index.min.json)")
         if (repos.isNotEmpty()) options.add("Refresh repo list")
         options.addAll(repos.map { "Remove: $it" })
         AlertDialog.Builder(this)
@@ -705,7 +711,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun promptAddRepoUrl() {
         val input = EditText(this).apply {
-            hint = "https://.../index.min.json"
+            hint = "https://.../index.pb"
             setSingleLine(true)
         }
         AlertDialog.Builder(this)
@@ -950,6 +956,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         ExtensionHost.listInstalled(this, forceRefresh = true)
         refreshUi()
+        if (currentTab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
         LibraryStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
         ProgressStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
     }
@@ -1081,44 +1088,62 @@ class MainActivity : AppCompatActivity() {
                 if (!globalSearchActive) {
                     val installed = ExtensionHost.listInstalled(this, forceRefresh = false)
                     val installedPkgs = installed.map { it.pkgName }.toSet()
+                    val repoByPkg = cachedRepoExtensions.associateBy { it.pkg }
 
                     val rows = mutableListOf<BrowseRow>()
                     val instMatches = if (searchQuery.isBlank()) {
                         installed.map { it to IntArray(0) }
                     } else {
                         installed.mapNotNull { ext ->
-                            FuzzyMatcher.match(ext.name, searchQuery)?.let { m -> ext to m }
+                            FuzzyMatcher.match(ext.displayName, searchQuery)?.let { m -> ext to m }
                         }.sortedByDescending { it.second.score }
                             .map { it.first to it.second.indices }
                     }
                     if (instMatches.isNotEmpty()) {
                         rows.add(BrowseRow.Header("INSTALLED (${instMatches.size})"))
                         for ((ext, idxs) in instMatches) {
-                            rows.add(BrowseRow.Installed(ext, idxs))
+                            rows.add(BrowseRow.Installed(ext, idxs, repoByPkg[ext.pkgName]))
                         }
                     }
 
+                    val repos = ExtensionRepoClient.getRepos(this)
                     val availFiltered = cachedRepoExtensions.filter { it.pkg !in installedPkgs }
-                    val availMatches = if (searchQuery.isBlank()) {
-                        val enOrAll = availFiltered.filter {
-                            it.lang.equals("en", ignoreCase = true) || it.lang.equals("all", ignoreCase = true)
+                    when {
+                        repoLoading -> rows.add(BrowseRow.Header("LOADING REPO EXTENSIONS..."))
+                        repos.isEmpty() -> rows.add(BrowseRow.Header("TAP + ABOVE TO ADD A REPO URL (INDEX.PB)"))
+                        cachedRepoExtensions.isEmpty() -> {
+                            val err = ExtensionRepoClient.lastError ?: "EMPTY"
+                            rows.add(BrowseRow.Header("REPO LOAD FAILED: $err — TAP + TO RETRY"))
                         }
-                        val pick = if (enOrAll.isNotEmpty()) enOrAll else availFiltered
-                        pick.map { it to IntArray(0) }
-                    } else {
-                        availFiltered.mapNotNull { item ->
-                            FuzzyMatcher.match("${item.name} ${item.lang}", searchQuery)?.let { m -> item to m }
-                        }.sortedByDescending { it.second.score }
-                            .map { it.first to FuzzyMatcher.match(it.first.name, searchQuery)?.indices.orEmptyArray() }
-                    }
-
-                    if (availMatches.isNotEmpty()) {
-                        rows.add(BrowseRow.Header("AVAILABLE (${availMatches.size})"))
-                        for ((item, idxs) in availMatches) {
-                            rows.add(BrowseRow.Available(item, idxs))
+                        searchQuery.isBlank() -> {
+                            val multi = availFiltered.filter { it.lang.equals("all", ignoreCase = true) }
+                            val english = availFiltered.filter { it.lang.equals("en", ignoreCase = true) }
+                            if (multi.isNotEmpty()) {
+                                rows.add(BrowseRow.Header("MULTI (${multi.size})"))
+                                for (item in multi) rows.add(BrowseRow.Available(item, IntArray(0)))
+                            }
+                            if (english.isNotEmpty()) {
+                                rows.add(BrowseRow.Header("ENGLISH (${english.size})"))
+                                for (item in english) rows.add(BrowseRow.Available(item, IntArray(0)))
+                            }
+                            if (multi.isEmpty() && english.isEmpty() && availFiltered.isNotEmpty()) {
+                                rows.add(BrowseRow.Header("AVAILABLE (${availFiltered.size})"))
+                                for (item in availFiltered) rows.add(BrowseRow.Available(item, IntArray(0)))
+                            }
                         }
-                    } else if (ExtensionRepoClient.getRepos(this).isEmpty()) {
-                        rows.add(BrowseRow.Header("Tap + above to add a Keiyoushi / Tachiyomi repo URL"))
+                        else -> {
+                            val availMatches = availFiltered.mapNotNull { item ->
+                                val hay = "${item.name} ${ExtensionRepoClient.languageLabel(item.lang)} ${item.lang}"
+                                FuzzyMatcher.match(hay, searchQuery)?.let { m -> item to m }
+                            }.sortedByDescending { it.second.score }
+                                .map { it.first to FuzzyMatcher.match(it.first.name, searchQuery)?.indices.orEmptyArray() }
+                            if (availMatches.isNotEmpty()) {
+                                rows.add(BrowseRow.Header("AVAILABLE (${availMatches.size})"))
+                                for ((item, idxs) in availMatches) {
+                                    rows.add(BrowseRow.Available(item, idxs))
+                                }
+                            }
+                        }
                     }
 
                     rvBrowseTab.adapter = browseAdapter
@@ -1330,7 +1355,11 @@ class MainActivity : AppCompatActivity() {
 
     private sealed class BrowseRow {
         data class Header(val title: String) : BrowseRow()
-        data class Installed(val ext: InstalledExtension, val indices: IntArray) : BrowseRow()
+        data class Installed(
+            val ext: InstalledExtension,
+            val indices: IntArray,
+            val repoMatch: RepoExtensionItem? = null
+        ) : BrowseRow()
         data class Available(val item: RepoExtensionItem, val indices: IntArray) : BrowseRow()
     }
 
@@ -1339,7 +1368,8 @@ class MainActivity : AppCompatActivity() {
         private val onExtClick: (InstalledExtension) -> Unit,
         private val onSettingsClick: (InstalledExtension) -> Unit,
         private val onUninstallClick: (InstalledExtension) -> Unit,
-        private val onInstallClick: (RepoExtensionItem) -> Unit
+        private val onInstallClick: (RepoExtensionItem) -> Unit,
+        private val onWebClick: (String) -> Unit
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         companion object {
@@ -1374,20 +1404,31 @@ class MainActivity : AppCompatActivity() {
                 is BrowseRow.Installed -> {
                     val h = holder as ExtVH
                     val ext = row.ext
-                    val nsfwTag = if (ext.isNsfw) " · 18+" else ""
-                    h.name.text = FuzzyMatcher.highlight(ext.name, row.indices)
-                    h.meta.text = "v${ext.versionName}$nsfwTag · ${ext.sources.size} source(s)"
+                    val repoTag = row.repoMatch?.repoShortName?.takeIf { it.isNotBlank() }?.let { " @$it" }.orEmpty()
+                    h.name.text = FuzzyMatcher.highlight(ext.displayName, row.indices)
+                    h.meta.text = listOfNotNull(
+                        ExtensionRepoClient.languageLabel(ext.lang),
+                        ext.versionName + repoTag,
+                        if (ext.isNsfw) "18+" else null
+                    ).joinToString(" · ")
                     val icon = runCatching {
                         h.itemView.context.packageManager.getApplicationIcon(ext.pkgName)
                     }.getOrNull()
                     h.icon.setImageDrawable(icon)
                     h.icon.tag = ext.pkgName
+                    h.btnWeb.visibility = View.GONE
+                    val hasUpdate = row.repoMatch != null && row.repoMatch.versionCode > ext.versionCode
+                    if (hasUpdate && row.repoMatch != null) {
+                        h.btnInstall.visibility = View.VISIBLE
+                        h.btnInstall.setOnClickListener { onInstallClick(row.repoMatch) }
+                    } else {
+                        h.btnInstall.visibility = View.GONE
+                    }
                     val hasSettings = ext.sources.any { it is ConfigurableSource }
                     h.btnSettings.visibility = if (hasSettings) View.VISIBLE else View.GONE
                     h.btnSettings.setOnClickListener { onSettingsClick(ext) }
                     h.btnUninstall.visibility = View.VISIBLE
                     h.btnUninstall.setOnClickListener { onUninstallClick(ext) }
-                    h.btnInstall.visibility = View.GONE
                     h.itemView.setOnClickListener { onExtClick(ext) }
                     h.itemView.setOnLongClickListener {
                         onSettingsClick(ext)
@@ -1397,13 +1438,18 @@ class MainActivity : AppCompatActivity() {
                 is BrowseRow.Available -> {
                     val h = holder as ExtVH
                     val item = row.item
-                    val nsfwTag = if (item.nsfw) " · 18+" else ""
+                    val repoTag = item.repoShortName.takeIf { it.isNotBlank() }?.let { " @$it" }.orEmpty()
                     h.name.text = FuzzyMatcher.highlight(item.name, row.indices)
-                    h.meta.text = "${item.lang.uppercase()} · v${item.version}$nsfwTag"
+                    h.meta.text = listOfNotNull(
+                        ExtensionRepoClient.languageLabel(item.lang),
+                        item.version + repoTag,
+                        if (item.nsfw) "18+" else null
+                    ).joinToString(" · ")
+                    h.btnWeb.visibility = if (item.baseUrl.isNotBlank()) View.VISIBLE else View.GONE
+                    h.btnWeb.setOnClickListener { onWebClick(item.baseUrl) }
                     h.btnSettings.visibility = View.GONE
                     h.btnUninstall.visibility = View.GONE
                     h.btnInstall.visibility = View.VISIBLE
-                    h.btnInstall.text = "Install"
                     h.btnInstall.setOnClickListener { onInstallClick(item) }
                     h.itemView.setOnClickListener { onInstallClick(item) }
                     h.itemView.setOnLongClickListener(null)
@@ -1438,9 +1484,10 @@ class MainActivity : AppCompatActivity() {
             val icon: ImageView = view.findViewById(R.id.ivExtIcon)
             val name: TextView = view.findViewById(R.id.tvExtName)
             val meta: TextView = view.findViewById(R.id.tvExtMeta)
+            val btnWeb: ImageButton = view.findViewById(R.id.btnExtWeb)
             val btnSettings: ImageButton = view.findViewById(R.id.btnExtSettings)
             val btnUninstall: ImageButton = view.findViewById(R.id.btnExtUninstall)
-            val btnInstall: Button = view.findViewById(R.id.btnExtInstall)
+            val btnInstall: ImageButton = view.findViewById(R.id.btnExtInstall)
         }
     }
 

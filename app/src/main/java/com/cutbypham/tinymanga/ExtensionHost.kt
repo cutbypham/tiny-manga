@@ -14,12 +14,17 @@ data class InstalledExtension(
     val name: String,
     val pkgName: String,
     val versionName: String,
+    val versionCode: Long = 0L,
+    val lang: String = "en",
     val sourceClasses: List<String>,
     val isNsfw: Boolean,
     val status: String,
     val sources: List<Source> = emptyList(),
     val errorDetail: String? = null
-)
+) {
+    val displayName: String
+        get() = name.removePrefix("Tachiyomi: ").removePrefix("Mihon: ").trim()
+}
 
 /**
  * Minimal host loader for user-installed Tachiyomi/Mihon-compatible extension APKs.
@@ -118,6 +123,12 @@ object ExtensionHost {
             val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
                 .getOrDefault(pkg.packageName)
             val version = pkg.versionName ?: "?"
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkg.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkg.versionCode.toLong()
+            }
 
             val (loadedSources, status, errorDetail) = loadExtension(
                 appInfo.sourceDir,
@@ -129,11 +140,22 @@ object ExtensionHost {
                 sourceCache[s.id] = s
             }
 
+            val pkgLang = pkg.packageName.substringAfter(".extension.", "").substringBefore('.').lowercase()
+            val distinctLangs = loadedSources.map { it.lang.lowercase() }.distinct()
+            val extLang = when {
+                pkgLang == "all" || "all" in distinctLangs || distinctLangs.size > 1 -> "all"
+                distinctLangs.isNotEmpty() -> distinctLangs.first()
+                pkgLang.isNotBlank() -> pkgLang
+                else -> "en"
+            }
+
             results.add(
                 InstalledExtension(
                     name = label,
                     pkgName = pkg.packageName,
                     versionName = version,
+                    versionCode = versionCode,
+                    lang = extLang,
                     sourceClasses = classes,
                     isNsfw = isNsfw,
                     status = status,
@@ -142,7 +164,7 @@ object ExtensionHost {
                 )
             )
         }
-        val sorted = results.sortedBy { it.name.lowercase() }
+        val sorted = results.sortedBy { it.displayName.lowercase() }
         lastExtensions = sorted
         hasScanned = true
         return sorted
