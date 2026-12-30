@@ -6,6 +6,7 @@
 -keep interface eu.kanade.tachiyomi.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
 -keep interface uy.kohesive.injekt.** { *; }
+-keep class androidx.preference.** { *; }
 
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }

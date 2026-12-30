@@ -1,0 +1,82 @@
+package com.cutbypham.tinymanga
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import eu.kanade.tachiyomi.network.NetworkHelper
+import okhttp3.Request
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Lightweight disk cache for manga cover thumbnails & streamed pages.
+ * Automatically trims oldest files when exceeding maxBytes.
+ */
+object ImageCache {
+    private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L // 128 MB
+
+    private fun dir(context: Context, bucket: String): File {
+        return File(context.cacheDir, "img_cache/$bucket").apply { mkdirs() }
+    }
+
+    private fun keyFile(context: Context, bucket: String, url: String): File {
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir(context, bucket), hash)
+    }
+
+    fun getBytes(context: Context, bucket: String, url: String): ByteArray? {
+        val file = keyFile(context, bucket, url)
+        if (!file.exists() || file.length() == 0L) return null
+        file.setLastModified(System.currentTimeMillis())
+        return runCatching { file.readBytes() }.getOrNull()
+    }
+
+    fun putBytes(context: Context, bucket: String, url: String, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        runCatching {
+            val file = keyFile(context, bucket, url)
+            file.writeBytes(bytes)
+            trimIfNeeded(context)
+        }
+    }
+
+    fun loadCoverBitmap(context: Context, url: String, targetWidth: Int = 280): Bitmap? {
+        val cached = getBytes(context, "covers", url)
+        val bytes = cached ?: runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", NetworkHelper.default.defaultUserAgent)
+                .build()
+            NetworkHelper.client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body?.bytes()
+            }
+        }.getOrNull()?.also { putBytes(context, "covers", url, it) } ?: return null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0) return null
+
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetWidth) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+    }
+
+    private fun trimIfNeeded(context: Context) {
+        val root = File(context.cacheDir, "img_cache")
+        if (!root.exists()) return
+        val files = root.walkTopDown().filter { it.isFile }.sortedBy { it.lastModified() }.toList()
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total <= MAX_CACHE_BYTES) break
+            total -= f.length()
+            runCatching { f.delete() }
+        }
+    }
+}

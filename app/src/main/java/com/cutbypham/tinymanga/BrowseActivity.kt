@@ -57,6 +57,7 @@ class BrowseActivity : AppCompatActivity() {
                 putExtra(MangaDetailActivity.EXTRA_MANGA_URL, manga.url)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, manga.title)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_DESC, manga.description ?: "")
+                putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, manga.thumbnail_url ?: "")
             })
         }
         rv.layoutManager = LinearLayoutManager(this)

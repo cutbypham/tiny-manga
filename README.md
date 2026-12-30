@@ -42,15 +42,15 @@ gradle assembleRelease
 ```
 
 ## Status
-**~1.69 MB** R8-shrunk release APK with full local + extension-host reader flow:
-- Pure-black OLED main screen + reader (`RecyclerView`, zero Compose)
-- CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folder reading
-- Natural page sorting + bounded `RGB_565` bitmap decoder (protects against OOM on tall webtoon strips)
-- Vertical webtoon scroll + paged RTL / LTR modes, left/center/right tap zones, volume key paging, keep screen on
-- Syncthing-friendly `progress.json` store (atomic writes, last-write-wins merge by `updatedAt`, pick or create new)
-- `HttpSource` / `ParsedHttpSource` extension runtime (`PathClassLoader`, `Injekt` shim, `AndroidCookieJar`, `OkHttp`, `Jsoup`, `RxJava 1`, `kotlinx-serialization-json`)
-- **Extensions → Browse (Popular / Search / Load More) → Manga Detail (Chapters) → Online Reader** + manual in-app `WebView`
-- Zero built-in sources, zero default repo URLs, no anti-bot bypass
+**~1.89 MB** R8-shrunk release APK (`v0.2.0`), pure Kotlin + Android Views (zero Compose):
+- **Bottom-nav Home:** **Library** (3-column cover grid, unread badge, **Check Updates**), **History**, **Local & Sync**, **Extensions**
+- **Local library:** CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folders
+- **Cover & page disk cache:** 128 MB LRU cache for snappy repeat loads
+- **Offline downloads:** long-press any chapter to save as local `.cbz` (automatically opened offline)
+- **Syncthing sync:** zero-server **`progress.json` + `library.json`** (atomic writes, last-write-wins merge, pick existing or create new)
+- **OLED Reader:** **Vertical / Paged RTL / Paged LTR**, **pinch-to-zoom + double-tap zoom**, left/center/right tap zones, volume-key paging, keep screen on, HUD Back, **Prev/Next Chapter + auto-advance**, bounded `RGB_565` decoder
+- **Extension host (`1.6` compat):** `PathClassLoader`, `HttpSource`, `ParsedHttpSource`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `Injekt` shim, `AndroidCookieJar`, `OkHttp`, `Jsoup`, `RxJava 1`, `kotlinx-serialization-json`, `androidx.preference`, plus user-supplied `index.min.json` repo browser & Android installer handoff
+- Zero built-in sources, zero default repo URLs, no anti-bot bypass (manual in-app `WebView` only)
 
 ## License
 MIT
