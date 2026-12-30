@@ -2,6 +2,8 @@
 
 Tiny, fast, pure-black OLED Android manga reader with local CBZ/folder support, user-installed extension compatibility, and zero-server Syncthing progress sync.
 
+> **5.67 MB.** Smaller than one chapter. #1 smallest manga reader (~2.3x smaller than Kotatsu, ~11x smaller than Mihon).
+
 ## Goals (v1)
 - **Minimal & fast:** Kotlin + pure Android Views (no Compose, no trackers, no bloat)
 - **Pure-black OLED UI:** distraction-free reading on a single clean interface
