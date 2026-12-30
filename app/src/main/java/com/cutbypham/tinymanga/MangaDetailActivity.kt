@@ -74,7 +74,10 @@ class MangaDetailActivity : AppCompatActivity() {
                     memo = runCatching {
                         kotlinx.serialization.json.Json.parseToJsonElement(mangaMemoRaw)
                             as? kotlinx.serialization.json.JsonObject
-                    }.getOrNull()
+                    }.getOrNull() ?: kotlinx.serialization.json.JsonObject(emptyMap())
+                }
+                if (memo == null) {
+                    memo = kotlinx.serialization.json.JsonObject(emptyMap())
                 }
             }
 

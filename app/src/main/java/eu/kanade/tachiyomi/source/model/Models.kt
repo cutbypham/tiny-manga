@@ -44,7 +44,7 @@ class SMangaImpl : SManga {
     override var thumbnail_url: String? = null
     override var update_strategy: UpdateStrategy = UpdateStrategy.ALWAYS_UPDATE
     override var initialized: Boolean = false
-    override var memo: JsonObject? = null
+    override var memo: JsonObject? = JsonObject(emptyMap())
 }
 
 interface SChapter {
@@ -66,7 +66,7 @@ class SChapterImpl : SChapter {
     override var date_upload: Long = 0L
     override var chapter_number: Float = -1f
     override var scanlator: String? = null
-    override var memo: JsonObject? = null
+    override var memo: JsonObject? = JsonObject(emptyMap())
 }
 
 class Page(

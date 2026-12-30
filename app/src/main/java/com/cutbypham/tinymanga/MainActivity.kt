@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
 
         btnHeaderSort.setOnClickListener {
             sortByUnread = !sortByUnread
-            btnHeaderSort.text = if (sortByUnread) "Unread ↓" else "A–Z"
+            btnHeaderSort.text = if (sortByUnread) "Unread ↑" else "A–Z"
             refreshUi()
         }
         btnHeaderAction.setOnClickListener { checkLibraryUpdates() }
@@ -281,7 +281,12 @@ class MainActivity : AppCompatActivity() {
             Tab.LIBRARY -> {
                 val all = LibraryStore.loadAll(this).values
                 val lib = if (sortByUnread) {
-                    all.sortedWith(compareByDescending<LibraryEntry> { it.unreadCount }.thenBy { it.title.lowercase() })
+                    // Smallest non-zero unread count on top (1, 2, 3...), 0-unread at bottom
+                    all.sortedWith(
+                        compareBy<LibraryEntry> { if (it.unreadCount > 0) 0 else 1 }
+                            .thenBy { it.unreadCount }
+                            .thenBy { it.title.lowercase() }
+                    )
                 } else {
                     all.sortedBy { it.title.lowercase() }
                 }
