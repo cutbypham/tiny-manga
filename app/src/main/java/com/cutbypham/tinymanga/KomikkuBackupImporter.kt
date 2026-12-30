@@ -1,0 +1,198 @@
+package com.cutbypham.tinymanga
+
+import android.content.Context
+import android.net.Uri
+import java.io.InputStream
+import java.time.Instant
+import java.util.zip.GZIPInputStream
+
+data class ImportSummary(
+    val libraryCount: Int,
+    val historyCount: Int,
+    val sourcesFound: Set<String>
+)
+
+/**
+ * Pure-Kotlin gzipped protobuf importer for Komikku / Mihon / Tachiyomi `.tachibk` backups.
+ * Zero external dependencies. Extracts saved library manga, unread counts, and reading history.
+ */
+object KomikkuBackupImporter {
+
+    fun importFromUri(context: Context, uri: Uri): Result<ImportSummary> = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { raw ->
+            importFromStream(context, raw)
+        } ?: error("Cannot open backup file")
+    }
+
+    fun importFromStream(context: Context, raw: InputStream): ImportSummary {
+        val bytes = GZIPInputStream(raw.buffered()).use { it.readBytes() }
+        val sources = mutableMapOf<Long, String>()
+
+        // Pass 1: collect BackupSource (field 101)
+        parseMessage(bytes, 0, bytes.size) { fn, wt, _, s, e ->
+            if (fn == 101 && wt == 2) {
+                var name = ""
+                var id = -1L
+                parseMessage(bytes, s, e) { f2, w2, v2, s2, e2 ->
+                    if (f2 == 1 && w2 == 2) name = bytes.decodeToString(s2, e2)
+                    if (f2 == 2 && w2 == 0) id = v2
+                }
+                if (id != -1L && name.isNotBlank()) sources[id] = name
+            }
+        }
+
+        val nowIso = ProgressStore.nowIso()
+        var libCount = 0
+        var histCount = 0
+        val foundSources = mutableSetOf<String>()
+
+        // Pass 2: collect BackupManga (field 1)
+        parseMessage(bytes, 0, bytes.size) { fn, wt, _, s, e ->
+            if (fn == 1 && wt == 2) {
+                var sourceId = -1L
+                var url = ""
+                var title = ""
+                var thumb: String? = null
+                var totalChapters = 0
+                var readChapters = 0
+                val chapterNames = mutableMapOf<String, String>()
+                val chapterPages = mutableMapOf<String, Int>()
+                var latestReadMs = 0L
+                var latestChUrl = ""
+                var lastReadPage = 0
+
+                parseMessage(bytes, s, e) { f2, w2, v2, s2, e2 ->
+                    when {
+                        f2 == 1 && w2 == 0 -> sourceId = v2
+                        f2 == 2 && w2 == 2 -> url = bytes.decodeToString(s2, e2)
+                        f2 == 3 && w2 == 2 -> title = bytes.decodeToString(s2, e2)
+                        f2 == 13 && w2 == 2 -> thumb = bytes.decodeToString(s2, e2).ifBlank { null }
+                        f2 == 16 && w2 == 2 -> {
+                            totalChapters++
+                            var cu = ""
+                            var cn = ""
+                            var rd = false
+                            var lp = 0
+                            parseMessage(bytes, s2, e2) { f3, w3, v3, s3, e3 ->
+                                if (f3 == 1 && w3 == 2) cu = bytes.decodeToString(s3, e3)
+                                if (f3 == 2 && w3 == 2) cn = bytes.decodeToString(s3, e3)
+                                if (f3 == 4 && w3 == 0) rd = v3 != 0L
+                                if (f3 == 6 && w3 == 0) lp = v3.toInt().coerceAtLeast(0)
+                            }
+                            if (rd) readChapters++
+                            if (cu.isNotBlank()) {
+                                chapterNames[cu] = cn
+                                chapterPages[cu] = lp
+                            }
+                        }
+                        f2 == 104 && w2 == 2 -> {
+                            var hu = ""
+                            var lr = 0L
+                            parseMessage(bytes, s2, e2) { f3, w3, v3, s3, e3 ->
+                                if (f3 == 1 && w3 == 2) hu = bytes.decodeToString(s3, e3)
+                                if (f3 == 2 && w3 == 0) lr = v3
+                            }
+                            if (lr > latestReadMs) {
+                                latestReadMs = lr
+                                latestChUrl = hu
+                                lastReadPage = chapterPages[hu] ?: 0
+                            }
+                        }
+                    }
+                }
+
+                if (title.isNotBlank()) {
+                    val id = ProgressStore.normalizeId(title)
+                    val srcName = sources[sourceId].orEmpty()
+                    if (srcName.isNotBlank()) foundSources.add(srcName)
+                    val unread = (totalChapters - readChapters).coerceAtLeast(0)
+                    val updatedIso = if (latestReadMs > 0L) {
+                        runCatching { Instant.ofEpochMilli(latestReadMs).toString() }.getOrDefault(nowIso)
+                    } else nowIso
+
+                    LibraryStore.upsert(
+                        context,
+                        LibraryEntry(
+                            id = id,
+                            title = title,
+                            sourceId = sourceId,
+                            sourceName = srcName,
+                            mangaUrl = url,
+                            thumbnailUrl = thumb,
+                            knownChapters = totalChapters,
+                            unreadCount = unread,
+                            lastCheckedAt = nowIso,
+                            updatedAt = updatedIso
+                        )
+                    )
+                    libCount++
+
+                    if (latestReadMs > 0L && latestChUrl.isNotBlank()) {
+                        val chName = chapterNames[latestChUrl] ?: latestChUrl
+                        ProgressStore.save(
+                            context,
+                            ReadingProgress(
+                                id = id,
+                                title = title,
+                                chapter = chName,
+                                page = lastReadPage,
+                                mode = ProgressStore.MODE_VERTICAL,
+                                updatedAt = updatedIso,
+                                localUri = null
+                            )
+                        )
+                        histCount++
+                    }
+                }
+            }
+        }
+
+        return ImportSummary(libCount, histCount, foundSources)
+    }
+
+    private fun readVarint(b: ByteArray, start: Int): Pair<Long, Int> {
+        var result = 0L
+        var shift = 0
+        var p = start
+        while (p < b.size && shift < 64) {
+            val byte = b[p++].toInt() and 0xFF
+            result = result or ((byte.toLong() and 0x7FL) shl shift)
+            if ((byte and 0x80) == 0) return result to p
+            shift += 7
+        }
+        return result to p
+    }
+
+    private inline fun parseMessage(
+        b: ByteArray,
+        start: Int,
+        end: Int,
+        onField: (fieldNum: Int, wireType: Int, varint: Long, sliceStart: Int, sliceEnd: Int) -> Unit
+    ) {
+        var p = start
+        while (p < end) {
+            val (tag, p1) = readVarint(b, p)
+            p = p1
+            val fieldNum = (tag ushr 3).toInt()
+            val wireType = (tag and 0x7L).toInt()
+            when (wireType) {
+                0 -> {
+                    val (v, p2) = readVarint(b, p)
+                    p = p2
+                    onField(fieldNum, wireType, v, 0, 0)
+                }
+                2 -> {
+                    val (lenLong, p2) = readVarint(b, p)
+                    val len = lenLong.toInt()
+                    val s = p2
+                    val e = (s + len).coerceAtMost(end)
+                    onField(fieldNum, wireType, 0L, s, e)
+                    p = e
+                }
+                5 -> p = (p + 4).coerceAtMost(end)
+                1 -> p = (p + 8).coerceAtMost(end)
+                else -> return
+            }
+        }
+    }
+}

@@ -99,6 +99,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            Toast.makeText(this, "Importing backup...", Toast.LENGTH_SHORT).show()
+            executor.execute {
+                val res = KomikkuBackupImporter.importFromUri(this, uri)
+                runOnUiThread {
+                    val summary = res.getOrNull()
+                    if (summary != null) {
+                        Toast.makeText(
+                            this,
+                            "Imported ${summary.libraryCount} manga, ${summary.historyCount} history (${summary.sourcesFound.joinToString()})",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        switchTab(Tab.LIBRARY)
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "Import failed: ${res.exceptionOrNull()?.message.orEmpty()}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -159,6 +187,9 @@ class MainActivity : AppCompatActivity() {
                     else createLibrarySyncLauncher.launch("library.json")
                 }
                 .show()
+        }
+        findViewById<Button>(R.id.btnImportBackup).setOnClickListener {
+            importBackupLauncher.launch(arrayOf("*/*"))
         }
 
         btnHeaderAction.setOnClickListener { checkLibraryUpdates() }

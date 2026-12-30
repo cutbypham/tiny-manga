@@ -111,6 +111,16 @@
                 android:text="Sync library.json (Syncthing)"
                 android:textAllCaps="false"
                 android:textColor="#FFF4F4F5" />
+
+            <Button
+                android:id="@+id/btnImportBackup"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="#FF18181B"
+                android:text="Import Komikku / Mihon Backup (.tachibk)"
+                android:textAllCaps="false"
+                android:textColor="#FFF4F4F5" />
         </LinearLayout>
 
         <TextView
