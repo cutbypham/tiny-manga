@@ -619,6 +619,10 @@ class MangaDetailActivity : AppCompatActivity() {
     }
 
     private fun batchDownloadSelected() {
+        if (!StorageManager.hasStorageFolder(this)) {
+            Toast.makeText(this, "Set Storage Location in More first", Toast.LENGTH_SHORT).show()
+            return
+        }
         val httpSrc = source as? HttpSource
         if (httpSrc == null) {
             Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()

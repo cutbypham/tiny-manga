@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -71,8 +70,6 @@ object BackupManager {
 
     fun getBackupLocationLabel(context: Context): String = StorageManager.getStorageLabel(context)
 
-    fun defaultBackupDir(context: Context): File = StorageManager.defaultAutoBackupDir(context)
-
     fun exportToUri(context: Context, uri: Uri): Result<ExportSummary> = runCatching {
         val (gzBytes, summary) = buildBackup(context)
         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -84,6 +81,11 @@ object BackupManager {
     }
 
     fun runAutoBackupBlocking(context: Context, force: Boolean = false): Result<String> = runCatching {
+        val treeUri = StorageManager.getStorageTreeUri(context)
+        if (treeUri == null) {
+            if (force) error("Set Storage Location in More first")
+            return@runCatching "Skipped (no storage folder)"
+        }
         val lib = LibraryStore.loadAll(context)
         val hist = ProgressStore.loadAll(context)
         if (!force && lib.isEmpty() && hist.isEmpty()) {
@@ -92,32 +94,9 @@ object BackupManager {
 
         val (gzBytes, _) = buildBackup(context)
         val fileName = autoFileName()
-        val treeUri = getBackupTreeUri(context)
-        if (treeUri != null) {
-            val safRes = runCatching { writeToTree(context, treeUri, fileName, gzBytes) }
-            if (safRes.isSuccess) {
-                setLastBackupMs(context, System.currentTimeMillis())
-                Log.i("TinyMangaBackup", "Auto-backup saved to SAF: $fileName (${gzBytes.size} bytes)")
-                return@runCatching fileName
-            }
-            Log.w("TinyMangaBackup", "SAF backup failed, falling back to app dir", safRes.exceptionOrNull())
-        }
-
-        val dir = defaultBackupDir(context)
-        val tmp = File(dir, "$fileName.tmp")
-        val target = File(dir, fileName)
-        tmp.outputStream().use {
-            it.write(gzBytes)
-            it.flush()
-        }
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-        }
-        rotateLocalBackups(dir)
+        writeToTree(context, treeUri, fileName, gzBytes)
         setLastBackupMs(context, System.currentTimeMillis())
-        Log.i("TinyMangaBackup", "Auto-backup saved: ${target.absolutePath} (${gzBytes.size} bytes)")
+        Log.i("TinyMangaBackup", "Auto-backup saved: $fileName (${gzBytes.size} bytes)")
         fileName
     }
 
@@ -166,15 +145,6 @@ object BackupManager {
                         }
                     }
             }
-        }
-    }
-
-    private fun rotateLocalBackups(dir: File) {
-        val files = dir.listFiles { f ->
-            f.isFile && f.name.startsWith(AUTO_PREFIX) && f.name.endsWith(".tachibk")
-        }?.sortedByDescending { it.lastModified() } ?: return
-        if (files.size > MAX_AUTO_BACKUPS) {
-            files.drop(MAX_AUTO_BACKUPS).forEach { runCatching { it.delete() } }
         }
     }
 

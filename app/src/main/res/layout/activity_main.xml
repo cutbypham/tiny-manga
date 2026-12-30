@@ -286,7 +286,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
                     android:fontFamily="monospace"
-                    android:text="App storage · autobackup/ &amp; downloads/"
+                    android:text="Not set — choose a folder"
                     android:textColor="#FF71717A"
                     android:textSize="11sp" />
 

@@ -11,7 +11,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Downloads online chapter pages as CBZ archives into the unified Mihon-style
+ * Downloads online chapter pages as CBZ archives into the user-selected custom
  * storage folder (`<StorageLocation>/downloads/<Manga>/<Chapter>.cbz`).
  *
  * Uses a fast in-memory index so `isDownloaded()` stays O(1) on the UI thread.
@@ -30,22 +30,11 @@ object ChapterDownloader {
     private fun safeFileName(chapterName: String): String =
         "${StorageManager.sanitizeSegment(chapterName)}.cbz"
 
-    private fun localFile(context: Context, mangaTitle: String, chapterName: String): File {
-        val dir = File(StorageManager.defaultDownloadsDir(context), StorageManager.sanitizeSegment(mangaTitle))
-        return File(dir, safeFileName(chapterName))
-    }
-
-    private fun legacyFile(context: Context, mangaTitle: String, chapterName: String): File {
-        val dir = File(StorageManager.legacyDownloadsDir(context), mangaKey(mangaTitle))
-        return File(dir, "${chapterKey(chapterName)}.cbz")
-    }
-
     fun refreshDownloadedSet(context: Context, mangaTitle: String) {
         val found = mutableSetOf<String>()
         val safeManga = StorageManager.sanitizeSegment(mangaTitle)
         val normManga = mangaKey(mangaTitle)
 
-        // 1. Custom SAF folder: <StorageFolder>/downloads/<SafeManga>/
         val treeUri = StorageManager.getStorageTreeUri(context)
         if (treeUri != null) {
             runCatching {
@@ -64,55 +53,25 @@ object ChapterDownloader {
             }
         }
 
-        // 2. Default external app downloads folder
-        File(StorageManager.defaultDownloadsDir(context), safeManga).listFiles()?.forEach { f ->
-            if (f.isFile && f.name.endsWith(".cbz", ignoreCase = true) && f.length() > 0L) {
-                found.add(ProgressStore.normalizeId(f.name.removeSuffix(".cbz")))
-            }
-        }
-
-        // 3. Legacy internal downloads folder
-        File(StorageManager.legacyDownloadsDir(context), normManga).listFiles()?.forEach { f ->
-            if (f.isFile && f.name.endsWith(".cbz", ignoreCase = true) && f.length() > 0L) {
-                found.add(ProgressStore.normalizeId(f.name.removeSuffix(".cbz")))
-            }
-        }
-
         downloadedNamesCache[normManga] = found
     }
 
-    fun isDownloaded(context: Context, mangaTitle: String, chapterName: String): Boolean {
-        val normCh = chapterKey(chapterName)
-        val cached = downloadedNamesCache[mangaKey(mangaTitle)]
-        if (cached != null && normCh in cached) return true
-        val local = localFile(context, mangaTitle, chapterName)
-        if (local.exists() && local.length() > 0L) return true
-        val legacy = legacyFile(context, mangaTitle, chapterName)
-        return legacy.exists() && legacy.length() > 0L
-    }
+    fun isDownloaded(context: Context, mangaTitle: String, chapterName: String): Boolean =
+        downloadedNamesCache[mangaKey(mangaTitle)]?.contains(chapterKey(chapterName)) == true
 
     fun getChapterUri(context: Context, mangaTitle: String, chapterName: String): Uri? {
-        val treeUri = StorageManager.getStorageTreeUri(context)
-        if (treeUri != null) {
-            val safeManga = StorageManager.sanitizeSegment(mangaTitle)
-            val fileName = safeFileName(chapterName)
-            val docId = runCatching {
-                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
-                    ?: return@runCatching null
-                val mangaDocId = StorageManager.findSubdir(context, treeUri, dlDocId, safeManga)
-                    ?: return@runCatching null
-                StorageManager.findChildDocId(context, treeUri, mangaDocId, fileName)
-            }.getOrNull()
-            if (docId != null) {
-                return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-            }
-        }
-        val local = localFile(context, mangaTitle, chapterName)
-        if (local.exists() && local.length() > 0L) return Uri.fromFile(local)
-        val legacy = legacyFile(context, mangaTitle, chapterName)
-        if (legacy.exists() && legacy.length() > 0L) return Uri.fromFile(legacy)
-        return null
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return null
+        val safeManga = StorageManager.sanitizeSegment(mangaTitle)
+        val fileName = safeFileName(chapterName)
+        val docId = runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching null
+            val mangaDocId = StorageManager.findSubdir(context, treeUri, dlDocId, safeManga)
+                ?: return@runCatching null
+            StorageManager.findChildDocId(context, treeUri, mangaDocId, fileName)
+        }.getOrNull()
+        return docId?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it) }
     }
 
     fun download(
@@ -122,6 +81,9 @@ object ChapterDownloader {
         chapter: SChapter,
         onProgress: (done: Int, total: Int) -> Unit
     ): Result<Uri> = runCatching {
+        val treeUri = StorageManager.getStorageTreeUri(context)
+            ?: error("Set Storage Location in More first")
+
         val pages = kotlinx.coroutines.runBlocking {
             kotlinx.coroutines.withTimeout(30_000L) {
                 source.getPageList(chapter)
@@ -159,34 +121,22 @@ object ChapterDownloader {
             val safeManga = StorageManager.sanitizeSegment(mangaTitle)
             val fileName = safeFileName(chapter.name)
 
-            val treeUri = StorageManager.getStorageTreeUri(context)
-            if (treeUri != null) {
-                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                val dlDocId = StorageManager.findOrCreateSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
-                    ?: error("Cannot create downloads/ folder")
-                val mangaDocId = StorageManager.findOrCreateSubdir(context, treeUri, dlDocId, safeManga)
-                    ?: error("Cannot create folder for $mangaTitle")
-                val docUri = StorageManager.createOrReplaceFile(
-                    context = context,
-                    treeUri = treeUri,
-                    parentDocId = mangaDocId,
-                    fileName = fileName,
-                    mimeType = "application/vnd.comicbook+zip"
-                ) { out ->
-                    tmpFile.inputStream().use { input -> input.copyTo(out, bufferSize = 64 * 1024) }
-                } ?: error("Cannot save $fileName")
-                downloadedNamesCache.getOrPut(normManga) { mutableSetOf() }.add(normCh)
-                return@runCatching docUri
-            }
-
-            val target = localFile(context, mangaTitle, chapter.name)
-            target.parentFile?.mkdirs()
-            if (target.exists()) target.delete()
-            if (!tmpFile.renameTo(target)) {
-                tmpFile.copyTo(target, overwrite = true)
-            }
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findOrCreateSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: error("Cannot create downloads/ folder")
+            val mangaDocId = StorageManager.findOrCreateSubdir(context, treeUri, dlDocId, safeManga)
+                ?: error("Cannot create folder for $mangaTitle")
+            val docUri = StorageManager.createOrReplaceFile(
+                context = context,
+                treeUri = treeUri,
+                parentDocId = mangaDocId,
+                fileName = fileName,
+                mimeType = "application/vnd.comicbook+zip"
+            ) { out ->
+                tmpFile.inputStream().use { input -> input.copyTo(out, bufferSize = 64 * 1024) }
+            } ?: error("Cannot save $fileName")
             downloadedNamesCache.getOrPut(normManga) { mutableSetOf() }.add(normCh)
-            Uri.fromFile(target)
+            docUri
         } finally {
             runCatching { tmpFile.delete() }
         }
@@ -211,14 +161,10 @@ object ChapterDownloader {
                     deleted = DocumentsContract.deleteDocument(
                         context.contentResolver,
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    ) || deleted
+                    )
                 }
             }
         }
-        val local = localFile(context, mangaTitle, chapterName)
-        if (local.exists()) deleted = local.delete() || deleted
-        val legacy = legacyFile(context, mangaTitle, chapterName)
-        if (legacy.exists()) deleted = legacy.delete() || deleted
         downloadedNamesCache[mangaKey(mangaTitle)]?.remove(chapterKey(chapterName))
         return deleted
     }

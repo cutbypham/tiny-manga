@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
-import java.io.File
 import java.io.OutputStream
 
 data class SafEntry(
@@ -18,9 +17,8 @@ data class SafEntry(
 /**
  * Mihon-style unified Storage Location manager.
  *
- * When the user picks a custom SAF folder (e.g. `Documents/TinyManga`), both
- * `autobackup/` and `downloads/<Manga>/<Chapter>.cbz` live inside it.
- * Otherwise, defaults to visible external app storage (`Android/data/.../files/`).
+ * Uses a user-selected custom SAF folder (e.g. `Documents/manga`) for both
+ * `autobackup/` and `downloads/<Manga>/<Chapter>.cbz`.
  */
 object StorageManager {
     private const val PREFS_NAME = "tiny_manga_prefs"
@@ -51,25 +49,16 @@ object StorageManager {
             .apply()
     }
 
+    fun hasStorageFolder(context: Context): Boolean = getStorageTreeUri(context) != null
+
     fun getStorageLabel(context: Context): String {
         val tree = getStorageTreeUri(context)
         if (tree != null) {
             val seg = tree.lastPathSegment?.substringAfter(':')?.ifBlank { null }
             return seg ?: "Custom folder"
         }
-        return "App storage"
+        return "Not set"
     }
-
-    fun defaultAutoBackupDir(context: Context): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, DIR_AUTOBACKUP)
-            .apply { mkdirs() }
-
-    fun defaultDownloadsDir(context: Context): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, DIR_DOWNLOADS)
-            .apply { mkdirs() }
-
-    fun legacyDownloadsDir(context: Context): File =
-        File(context.filesDir, DIR_DOWNLOADS)
 
     fun sanitizeSegment(name: String): String {
         val cleaned = name

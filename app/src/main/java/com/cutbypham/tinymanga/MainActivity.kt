@@ -424,32 +424,7 @@ class MainActivity : AppCompatActivity() {
             refreshBackupStatus()
         }
         findViewById<Button>(R.id.btnStorageLocation).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Storage location")
-                .setItems(arrayOf("Choose custom folder (Mihon-style)", "Use default app folder", "Back up now")) { _, which ->
-                    when (which) {
-                        0 -> pickBackupFolderLauncher.launch(null)
-                        1 -> {
-                            StorageManager.setStorageTreeUri(this, null)
-                            ChapterDownloader.clearCache()
-                            refreshBackupStatus()
-                            Toast.makeText(this, "Using default app storage", Toast.LENGTH_SHORT).show()
-                        }
-                        2 -> {
-                            Toast.makeText(this, "Creating backup...", Toast.LENGTH_SHORT).show()
-                            executor.execute {
-                                val res = BackupManager.runAutoBackupBlocking(this, force = true)
-                                runOnUiThread {
-                                    refreshBackupStatus()
-                                    val msg = res.getOrNull()?.let { "Backup saved: $it" }
-                                        ?: "Backup failed: ${res.exceptionOrNull()?.message.orEmpty()}"
-                                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    }
-                }
-                .show()
+            pickBackupFolderLauncher.launch(null)
         }
         btnToggleAutoUpdate.setOnClickListener {
             val next = !LibraryUpdater.isAutoUpdateEnabled(this)
@@ -1224,8 +1199,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshBackupStatus() {
-        val loc = StorageManager.getStorageLabel(this)
-        tvStorageStatus.text = "$loc · autobackup/ & downloads/"
+        tvStorageStatus.text = if (StorageManager.hasStorageFolder(this)) {
+            "${StorageManager.getStorageLabel(this)} · autobackup/ & downloads/"
+        } else {
+            "Not set — tap below to choose a folder"
+        }
         val enabled = BackupManager.isAutoBackupEnabled(this)
         btnToggleAutoBackup.text = "AUTO-BACKUP (24H): ${if (enabled) "ON" else "OFF"}"
         val lastMs = BackupManager.getLastBackupMs(this)
