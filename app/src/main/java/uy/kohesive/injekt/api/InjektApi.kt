@@ -1,14 +1,26 @@
 package uy.kohesive.injekt.api
 
+import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 
-abstract class TypeReference<T> {
+interface TypeReference<T> {
     val type: Type
-        get() = (javaClass.genericSuperclass as java.lang.reflect.ParameterizedType).actualTypeArguments[0]
+}
+
+abstract class FullTypeReference<T> : TypeReference<T> {
+    override val type: Type = javaClass.genericSuperclass.let {
+        if (it is ParameterizedType) it.actualTypeArguments[0] else Any::class.java
+    }
 }
 
 interface InjektFactory {
     fun <R : Any> getInstance(forType: Type): R
+    fun <R : Any> getInstance(forType: TypeReference<R>): R = getInstance(forType.type)
+    fun <R : Any> getInstanceOrElse(forType: Type, default: R): R =
+        runCatching { getInstance<R>(forType) }.getOrDefault(default)
+    fun <R : Any> getInstanceOrNull(forType: Type): R? =
+        runCatching { getInstance<R>(forType) }.getOrNull()
+    fun <R : Any> getKeyedInstance(forType: Type, key: Any): R = getInstance(forType)
 }
 
 object InjektScope : InjektFactory {
@@ -25,7 +37,9 @@ object InjektScope : InjektFactory {
     }
 
     inline fun <reified T : Any> get(): T = getInstance(T::class.java)
+    inline fun <reified T : Any> get(key: Any): T = getKeyedInstance(T::class.java, key)
 }
 
 inline fun <reified T : Any> InjektFactory.get(): T = getInstance(T::class.java)
-inline fun <reified T : Any> InjektFactory.get(key: Any): T = getInstance(T::class.java)
+inline fun <reified T : Any> InjektFactory.get(key: Any): T = getKeyedInstance(T::class.java, key)
+inline fun <reified T : Any> InjektFactory.getOrNull(): T? = getInstanceOrNull(T::class.java)
