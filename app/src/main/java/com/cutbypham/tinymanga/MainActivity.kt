@@ -185,9 +185,11 @@ class MainActivity : AppCompatActivity() {
         val match = exts.flatMap { it.sources }
             .firstOrNull { it.name.contains(target, ignoreCase = true) }
         if (match != null) {
+            val openFirst = intent.getBooleanExtra("auto_open_first", false)
             startActivity(Intent(this, BrowseActivity::class.java).apply {
                 putExtra(BrowseActivity.EXTRA_SOURCE_ID, match.id)
                 putExtra(BrowseActivity.EXTRA_SOURCE_NAME, match.name)
+                if (openFirst) putExtra("auto_open_first", true)
             })
         } else {
             Toast.makeText(this, "No extension matching \"$target\"", Toast.LENGTH_LONG).show()

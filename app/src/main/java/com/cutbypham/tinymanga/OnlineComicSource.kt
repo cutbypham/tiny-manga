@@ -13,7 +13,8 @@ class OnlineComicSource(
     private val source: HttpSource,
     override val title: String,
     chapterUrl: String,
-    val chapterName: String
+    val chapterName: String,
+    chapterMemoJson: String? = null
 ) : ComicSource {
 
     private val pages: List<Page>
@@ -22,6 +23,12 @@ class OnlineComicSource(
         val chapter = SChapter.create().apply {
             url = chapterUrl
             name = chapterName
+            if (!chapterMemoJson.isNullOrBlank()) {
+                memo = runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(chapterMemoJson)
+                        as? kotlinx.serialization.json.JsonObject
+                }.getOrNull()
+            }
         }
         pages = kotlinx.coroutines.runBlocking { source.getPageList(chapter) }
     }

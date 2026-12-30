@@ -45,7 +45,7 @@ class BrowseActivity : AppCompatActivity() {
 
         sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME) ?: "Browse"
-        source = ExtensionHost.getCatalogueSource(sourceId)
+        source = ExtensionHost.getCatalogueSource(sourceId, this)
 
         findViewById<TextView>(R.id.tvBrowseTitle).text = sourceName
         tvStatus = findViewById(R.id.tvBrowseStatus)
@@ -67,6 +67,7 @@ class BrowseActivity : AppCompatActivity() {
                 putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, manga.title)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_DESC, manga.description ?: "")
                 putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, manga.thumbnail_url ?: "")
+                putExtra(MangaDetailActivity.EXTRA_MANGA_MEMO, manga.memo?.toString() ?: "")
             })
         }
         rv.layoutManager = GridLayoutManager(this, 3)
@@ -133,6 +134,20 @@ class BrowseActivity : AppCompatActivity() {
                 adapter.submit(mangas.toList())
                 tvStatus.text = "${mangas.size} title(s)"
                 btnLoadMore.visibility = if (hasNextPage) View.VISIBLE else View.GONE
+
+                if (!append && intent.getBooleanExtra("auto_open_first", false) && mp.mangas.isNotEmpty()) {
+                    intent.removeExtra("auto_open_first")
+                    val first = mp.mangas.first()
+                    startActivity(Intent(this, MangaDetailActivity::class.java).apply {
+                        putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
+                        putExtra(MangaDetailActivity.EXTRA_MANGA_URL, first.url)
+                        putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, first.title)
+                        putExtra(MangaDetailActivity.EXTRA_MANGA_DESC, first.description ?: "")
+                        putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, first.thumbnail_url ?: "")
+                        putExtra(MangaDetailActivity.EXTRA_MANGA_MEMO, first.memo?.toString() ?: "")
+                        putExtra("auto_open_first", true)
+                    })
+                }
             }
         }
     }

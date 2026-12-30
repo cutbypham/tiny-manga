@@ -34,9 +34,20 @@ object ExtensionHost {
 
     private val sourceCache = mutableMapOf<Long, Source>()
 
-    fun getSource(id: Long): Source? = sourceCache[id]
-    fun getCatalogueSource(id: Long): CatalogueSource? = sourceCache[id] as? CatalogueSource
-    fun getHttpSource(id: Long): HttpSource? = sourceCache[id] as? HttpSource
+    fun getSource(id: Long, context: Context? = null): Source? {
+        sourceCache[id]?.let { return it }
+        if (context != null) {
+            listInstalled(context)
+            return sourceCache[id]
+        }
+        return null
+    }
+
+    fun getCatalogueSource(id: Long, context: Context? = null): CatalogueSource? =
+        getSource(id, context) as? CatalogueSource
+
+    fun getHttpSource(id: Long, context: Context? = null): HttpSource? =
+        getSource(id, context) as? HttpSource
 
     fun listInstalled(context: Context): List<InstalledExtension> {
         val pm = context.packageManager

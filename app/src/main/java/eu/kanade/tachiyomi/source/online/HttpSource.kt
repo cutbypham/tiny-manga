@@ -98,7 +98,14 @@ abstract class HttpSource : CatalogueSource {
             .map { response -> mangaDetailsParse(response).apply { initialized = true } }
     }
 
-    open fun mangaDetailsRequest(manga: SManga): Request = GET(baseUrl + manga.url, headers)
+    private fun resolveUrl(path: String): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) return path
+        val base = baseUrl.trimEnd('/')
+        val rel = path.trimStart('/')
+        return "$base/$rel"
+    }
+
+    open fun mangaDetailsRequest(manga: SManga): Request = GET(resolveUrl(manga.url), headers)
     protected open fun mangaDetailsParse(response: Response): SManga = throw UnsupportedOperationException("mangaDetailsParse not implemented")
 
     override suspend fun getChapterList(manga: SManga): List<SChapter> {
@@ -112,7 +119,7 @@ abstract class HttpSource : CatalogueSource {
             .map { response -> chapterListParse(response) }
     }
 
-    open fun chapterListRequest(manga: SManga): Request = GET(baseUrl + manga.url, headers)
+    open fun chapterListRequest(manga: SManga): Request = GET(resolveUrl(manga.url), headers)
     protected open fun chapterListParse(response: Response): List<SChapter> = throw UnsupportedOperationException("chapterListParse not implemented")
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
@@ -126,7 +133,7 @@ abstract class HttpSource : CatalogueSource {
             .map { response -> pageListParse(response) }
     }
 
-    open fun pageListRequest(chapter: SChapter): Request = GET(baseUrl + chapter.url, headers)
+    open fun pageListRequest(chapter: SChapter): Request = GET(resolveUrl(chapter.url), headers)
     protected open fun pageListParse(response: Response): List<Page> = throw UnsupportedOperationException("pageListParse not implemented")
 
     open suspend fun getImageUrl(page: Page): String {

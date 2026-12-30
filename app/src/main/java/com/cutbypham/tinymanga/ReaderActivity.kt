@@ -26,9 +26,11 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_SOURCE_ID = "extra_source_id"
         const val EXTRA_CHAPTER_URL = "extra_chapter_url"
         const val EXTRA_CHAPTER_NAME = "extra_chapter_name"
+        const val EXTRA_CHAPTER_MEMO = "extra_chapter_memo"
         const val EXTRA_MANGA_TITLE = "extra_manga_title"
         const val EXTRA_CHAPTER_URLS = "extra_chapter_urls"
         const val EXTRA_CHAPTER_NAMES = "extra_chapter_names"
+        const val EXTRA_CHAPTER_MEMOS = "extra_chapter_memos"
         const val EXTRA_CHAPTER_INDEX = "extra_chapter_index"
     }
 
@@ -55,6 +57,7 @@ class ReaderActivity : AppCompatActivity() {
     private var onlineSourceId: Long = -1L
     private var chapterUrls: List<String> = emptyList()
     private var chapterNames: List<String> = emptyList()
+    private var chapterMemos: List<String> = emptyList()
     private var chapterIndex: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,9 +79,11 @@ class ReaderActivity : AppCompatActivity() {
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         chapterUrls = intent.getStringArrayListExtra(EXTRA_CHAPTER_URLS) ?: emptyList()
         chapterNames = intent.getStringArrayListExtra(EXTRA_CHAPTER_NAMES) ?: emptyList()
+        chapterMemos = intent.getStringArrayListExtra(EXTRA_CHAPTER_MEMOS) ?: emptyList()
         chapterIndex = intent.getIntExtra(EXTRA_CHAPTER_INDEX, -1)
 
         val chapterUrl = intent.getStringExtra(EXTRA_CHAPTER_URL)
+        val chapterMemo = intent.getStringExtra(EXTRA_CHAPTER_MEMO)
         val isOnline = onlineSourceId != -1L && !chapterUrl.isNullOrBlank()
 
         val uriRaw = intent.getStringExtra(EXTRA_URI)
@@ -129,6 +134,7 @@ class ReaderActivity : AppCompatActivity() {
             mangaTitle = mangaTitle,
             chapterUrl = chapterUrl,
             chapterLabel = chapterName,
+            chapterMemo = chapterMemo,
             uri = uri,
             isTree = isTree
         )
@@ -139,6 +145,7 @@ class ReaderActivity : AppCompatActivity() {
         mangaTitle: String,
         chapterUrl: String?,
         chapterLabel: String,
+        chapterMemo: String?,
         uri: Uri?,
         isTree: Boolean
     ) {
@@ -150,9 +157,9 @@ class ReaderActivity : AppCompatActivity() {
         decodeExecutor.execute {
             val loaded = runCatching {
                 if (isOnline) {
-                    val httpSource = ExtensionHost.getHttpSource(onlineSourceId)
+                    val httpSource = ExtensionHost.getHttpSource(onlineSourceId, this)
                         ?: error("Extension source unavailable")
-                    OnlineComicSource(httpSource, mangaTitle, chapterUrl!!, chapterLabel)
+                    OnlineComicSource(httpSource, mangaTitle, chapterUrl!!, chapterLabel, chapterMemo)
                 } else {
                     ComicSourceLoader.open(this, uri!!, isTree)
                 }
@@ -210,6 +217,7 @@ class ReaderActivity : AppCompatActivity() {
             mangaTitle = seriesTitle,
             chapterUrl = chapterUrls[nextIdx],
             chapterLabel = chapterNames.getOrElse(nextIdx) { "Ch. ${nextIdx + 1}" },
+            chapterMemo = chapterMemos.getOrNull(nextIdx),
             uri = null,
             isTree = false
         )
