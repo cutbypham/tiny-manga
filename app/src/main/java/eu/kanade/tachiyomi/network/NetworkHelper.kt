@@ -1,13 +1,17 @@
 package eu.kanade.tachiyomi.network
 
+import android.content.Context
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
  * Shared OkHttp client backed by AndroidCookieJar (in-app WebView CookieManager).
  */
-object NetworkHelper {
+class NetworkHelper(val context: Context? = null) {
     val cookieJar: AndroidCookieJar by lazy { AndroidCookieJar() }
+
+    val defaultUserAgent: String
+        get() = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -16,5 +20,19 @@ object NetworkHelper {
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(2, TimeUnit.MINUTES)
             .build()
+    }
+
+    /**
+     * Alias kept for extension API compatibility.
+     * Does NOT perform automatic CAPTCHA or anti-bot bypass.
+     */
+    @Suppress("unused")
+    val cloudflareClient: OkHttpClient
+        get() = client
+
+    companion object {
+        val default: NetworkHelper by lazy { NetworkHelper() }
+        val cookieJar: AndroidCookieJar get() = default.cookieJar
+        val client: OkHttpClient get() = default.client
     }
 }

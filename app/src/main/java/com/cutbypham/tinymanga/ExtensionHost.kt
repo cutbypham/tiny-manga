@@ -5,8 +5,10 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import dalvik.system.PathClassLoader
+import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
+import eu.kanade.tachiyomi.source.online.HttpSource
 
 data class InstalledExtension(
     val name: String,
@@ -14,21 +16,27 @@ data class InstalledExtension(
     val versionName: String,
     val sourceClasses: List<String>,
     val isNsfw: Boolean,
-    val status: String
+    val status: String,
+    val sources: List<Source> = emptyList(),
+    val errorDetail: String? = null
 )
 
 /**
  * Minimal host loader for user-installed Tachiyomi/Mihon-compatible extension APKs.
  *
- * Design notes:
  * - Zero built-in sources and zero default extension repo URLs.
  * - Uses PathClassLoader directly against the read-only installed APK (Android 14+ safe).
- * - Safely inspects extension metadata and entry classes without crashing on API mismatches.
  */
 object ExtensionHost {
     private const val EXTENSION_FEATURE = "tachiyomi.extension"
     private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
     private const val METADATA_NSFW = "tachiyomi.extension.nsfw"
+
+    private val sourceCache = mutableMapOf<Long, Source>()
+
+    fun getSource(id: Long): Source? = sourceCache[id]
+    fun getCatalogueSource(id: Long): CatalogueSource? = sourceCache[id] as? CatalogueSource
+    fun getHttpSource(id: Long): HttpSource? = sourceCache[id] as? HttpSource
 
     fun listInstalled(context: Context): List<InstalledExtension> {
         val pm = context.packageManager
@@ -60,7 +68,15 @@ object ExtensionHost {
                 .getOrDefault(pkg.packageName)
             val version = pkg.versionName ?: "?"
 
-            val status = probeExtension(appInfo.sourceDir, classes, context.classLoader)
+            val (loadedSources, status, errorDetail) = loadExtension(
+                appInfo.sourceDir,
+                classes,
+                context.classLoader
+            )
+
+            for (s in loadedSources) {
+                sourceCache[s.id] = s
+            }
 
             results.add(
                 InstalledExtension(
@@ -69,44 +85,51 @@ object ExtensionHost {
                     versionName = version,
                     sourceClasses = classes,
                     isNsfw = isNsfw,
-                    status = status
+                    status = status,
+                    sources = loadedSources,
+                    errorDetail = errorDetail
                 )
             )
         }
         return results.sortedBy { it.name.lowercase() }
     }
 
-    private fun probeExtension(
+    private fun loadExtension(
         apkPath: String,
         classes: List<String>,
         parentLoader: ClassLoader
-    ): String {
-        if (classes.isEmpty()) return "No entry class in manifest"
+    ): Triple<List<Source>, String, String?> {
+        if (classes.isEmpty()) return Triple(emptyList(), "No entry class in manifest", null)
         val loader = runCatching {
             PathClassLoader(apkPath, null, parentLoader)
         }.getOrElse { err ->
-            return "Load failed: ${err.javaClass.simpleName}"
+            return Triple(emptyList(), "Load failed: ${err.javaClass.simpleName}", err.message)
         }
 
-        var found = 0
+        val loaded = mutableListOf<Source>()
         for (className in classes) {
             val outcome = runCatching {
                 val clazz = Class.forName(className, false, loader)
-                val ctor = clazz.getDeclaredConstructor()
-                val instance = ctor.newInstance()
+                val instance = clazz.getDeclaredConstructor().newInstance()
                 when (instance) {
-                    is SourceFactory -> instance.createSources().size
-                    is Source -> 1
-                    else -> 1
+                    is SourceFactory -> instance.createSources()
+                    is Source -> listOf(instance)
+                    else -> emptyList()
                 }
             }
             if (outcome.isSuccess) {
-                found += outcome.getOrDefault(0)
+                loaded.addAll(outcome.getOrDefault(emptyList()))
             } else {
                 val err = outcome.exceptionOrNull()
-                return "API mismatch (${err?.javaClass?.simpleName ?: "unknown"})"
+                val detail = "${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                return Triple(loaded, "API mismatch ($detail)", detail)
             }
         }
-        return if (found > 0) "Detected ($found source${if (found == 1) "" else "s"})" else "Detected"
+        val status = if (loaded.isNotEmpty()) {
+            "Ready (${loaded.size} source${if (loaded.size == 1) "" else "s"}) — tap to browse"
+        } else {
+            "No sources returned"
+        }
+        return Triple(loaded, status, null)
     }
 }

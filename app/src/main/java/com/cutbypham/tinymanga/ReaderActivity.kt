@@ -25,6 +25,10 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_IS_TREE = "extra_is_tree"
         const val EXTRA_INITIAL_PAGE = "extra_initial_page"
         const val EXTRA_MODE = "extra_mode"
+        const val EXTRA_SOURCE_ID = "extra_source_id"
+        const val EXTRA_CHAPTER_URL = "extra_chapter_url"
+        const val EXTRA_CHAPTER_NAME = "extra_chapter_name"
+        const val EXTRA_MANGA_TITLE = "extra_manga_title"
     }
 
     private lateinit var rvPages: RecyclerView
@@ -38,6 +42,7 @@ class ReaderActivity : AppCompatActivity() {
     private var source: ComicSource? = null
     private var seriesId: String = "untitled"
     private var seriesTitle: String = "tiny-manga"
+    private var chapterName: String = "1"
     private var rawUriString: String? = null
     private var currentMode: String = ProgressStore.MODE_VERTICAL
     private var currentPage: Int = 0
@@ -58,14 +63,20 @@ class ReaderActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnReaderBack).setOnClickListener { finish() }
 
+        val sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
+        val chapterUrl = intent.getStringExtra(EXTRA_CHAPTER_URL)
+        val isOnline = sourceId != -1L && !chapterUrl.isNullOrBlank()
+
         val uriRaw = intent.getStringExtra(EXTRA_URI)
-        if (uriRaw.isNullOrBlank()) {
+        if (!isOnline && uriRaw.isNullOrBlank()) {
             showMessage("Missing file URI.")
             return
         }
         rawUriString = uriRaw
         val isTree = intent.getBooleanExtra(EXTRA_IS_TREE, false)
-        val uri = Uri.parse(uriRaw)
+        val uri = if (!isOnline) Uri.parse(uriRaw!!) else null
+        chapterName = intent.getStringExtra(EXTRA_CHAPTER_NAME) ?: "1"
+        val mangaTitle = intent.getStringExtra(EXTRA_MANGA_TITLE) ?: "tiny-manga"
 
         btnModeToggle.setOnClickListener {
             currentMode = when (currentMode) {
@@ -97,12 +108,24 @@ class ReaderActivity : AppCompatActivity() {
 
         showMessage("Opening...")
         decodeExecutor.execute {
-            val loaded = runCatching { ComicSourceLoader.open(this, uri, isTree) }
+            val loaded = runCatching {
+                if (isOnline) {
+                    val httpSource = ExtensionHost.getHttpSource(sourceId)
+                        ?: error("Extension source unavailable")
+                    OnlineComicSource(httpSource, mangaTitle, chapterUrl!!, chapterName)
+                } else {
+                    ComicSourceLoader.open(this, uri!!, isTree)
+                }
+            }
             runOnUiThread {
                 val comic = loaded.getOrNull()
                 if (comic == null || comic.pageCount == 0) {
+                    val err = loaded.exceptionOrNull()
                     loaded.getOrNull()?.close()
-                    showMessage("No readable images found.")
+                    showMessage(
+                        if (err != null) "Failed: ${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+                        else "No readable images found."
+                    )
                     return@runOnUiThread
                 }
                 source = comic
@@ -224,7 +247,7 @@ class ReaderActivity : AppCompatActivity() {
             ReadingProgress(
                 id = seriesId,
                 title = seriesTitle,
-                chapter = "1",
+                chapter = chapterName,
                 page = currentPage.coerceIn(0, comic.pageCount - 1),
                 mode = currentMode,
                 updatedAt = ProgressStore.nowIso(),

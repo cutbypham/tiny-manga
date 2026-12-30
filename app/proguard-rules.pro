@@ -2,9 +2,10 @@
 # Extensions loaded dynamically via PathClassLoader depend on these
 # host contracts and shared runtime libraries remaining intact.
 
--keep class eu.kanade.tachiyomi.source.** { *; }
--keep interface eu.kanade.tachiyomi.source.** { *; }
--keep class eu.kanade.tachiyomi.network.** { *; }
+-keep class eu.kanade.tachiyomi.** { *; }
+-keep interface eu.kanade.tachiyomi.** { *; }
+-keep class uy.kohesive.injekt.** { *; }
+-keep interface uy.kohesive.injekt.** { *; }
 
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
@@ -18,3 +19,8 @@
 -keep interface rx.** { *; }
 -dontwarn rx.**
 -dontwarn sun.misc.Unsafe
+
+-keep class kotlinx.serialization.** { *; }
+-dontwarn kotlinx.serialization.**
+-keep class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**

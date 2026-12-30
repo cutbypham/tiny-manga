@@ -7,6 +7,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -24,7 +26,24 @@ class ExtensionsActivity : AppCompatActivity() {
         rvExtensions = findViewById(R.id.rvExtensions)
         tvEmptyExtensions = findViewById(R.id.tvEmptyExtensions)
 
-        adapter = ExtAdapter()
+        adapter = ExtAdapter { ext ->
+            if (ext.sources.isEmpty()) {
+                Toast.makeText(this, ext.status, Toast.LENGTH_LONG).show()
+                return@ExtAdapter
+            }
+            if (ext.sources.size == 1) {
+                openSource(ext.sources.first().id, ext.sources.first().name)
+            } else {
+                val names = ext.sources.map { "${it.name} (${it.lang.uppercase()})" }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle(ext.name)
+                    .setItems(names) { _, idx ->
+                        val s = ext.sources[idx]
+                        openSource(s.id, s.name)
+                    }
+                    .show()
+            }
+        }
         rvExtensions.layoutManager = LinearLayoutManager(this)
         rvExtensions.adapter = adapter
 
@@ -40,7 +59,16 @@ class ExtensionsActivity : AppCompatActivity() {
         tvEmptyExtensions.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
     }
 
-    private class ExtAdapter : RecyclerView.Adapter<ExtAdapter.VH>() {
+    private fun openSource(sourceId: Long, sourceName: String) {
+        startActivity(Intent(this, BrowseActivity::class.java).apply {
+            putExtra(BrowseActivity.EXTRA_SOURCE_ID, sourceId)
+            putExtra(BrowseActivity.EXTRA_SOURCE_NAME, sourceName)
+        })
+    }
+
+    private class ExtAdapter(
+        private val onClick: (InstalledExtension) -> Unit
+    ) : RecyclerView.Adapter<ExtAdapter.VH>() {
         private var items: List<InstalledExtension> = emptyList()
 
         fun submit(newItems: List<InstalledExtension>) {
@@ -59,6 +87,7 @@ class ExtensionsActivity : AppCompatActivity() {
             val nsfwTag = if (item.isNsfw) " · 18+" else ""
             holder.name.text = "${item.name} v${item.versionName}$nsfwTag"
             holder.meta.text = "${item.pkgName}\n${item.status}"
+            holder.itemView.setOnClickListener { onClick(item) }
         }
 
         override fun getItemCount(): Int = items.size

@@ -42,13 +42,15 @@ gradle assembleRelease
 ```
 
 ## Status
-Phase 1 + Phase 3 foundation build cleanly (**~1.31 MB** R8-shrunk release APK):
+**~1.69 MB** R8-shrunk release APK with full local + extension-host reader flow:
 - Pure-black OLED main screen + reader (`RecyclerView`, zero Compose)
 - CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folder reading
 - Natural page sorting + bounded `RGB_565` bitmap decoder (protects against OOM on tall webtoon strips)
-- Vertical webtoon scroll + paged RTL / LTR modes
-- Syncthing-friendly `progress.json` store (atomic writes, last-write-wins merge by `updatedAt`)
-- Minimal extension host foundation (`ExtensionHost` via `PathClassLoader`, `AndroidCookieJar`, `NetworkHelper`, `ExtensionsActivity`, manual `WebViewActivity`) with `OkHttp` + `Jsoup` + `RxJava 1` R8 keep rules — zero built-in sources, zero default repo URLs, no anti-bot bypass
+- Vertical webtoon scroll + paged RTL / LTR modes, left/center/right tap zones, volume key paging, keep screen on
+- Syncthing-friendly `progress.json` store (atomic writes, last-write-wins merge by `updatedAt`, pick or create new)
+- `HttpSource` / `ParsedHttpSource` extension runtime (`PathClassLoader`, `Injekt` shim, `AndroidCookieJar`, `OkHttp`, `Jsoup`, `RxJava 1`, `kotlinx-serialization-json`)
+- **Extensions → Browse (Popular / Search / Load More) → Manga Detail (Chapters) → Online Reader** + manual in-app `WebView`
+- Zero built-in sources, zero default repo URLs, no anti-bot bypass
 
 ## License
 MIT
