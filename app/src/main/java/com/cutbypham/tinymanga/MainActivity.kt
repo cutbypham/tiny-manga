@@ -1551,7 +1551,7 @@ class MainActivity : AppCompatActivity() {
             val selected = isSelected(item)
             holder.title.text = FuzzyMatcher.highlight(item.title, indices)
             holder.unread.visibility = if (item.unreadCount > 0) View.VISIBLE else View.GONE
-            holder.unread.text = "%02d".format(item.unreadCount)
+            holder.unread.text = item.unreadCount.toString()
             holder.playBtn.visibility = if (isSelecting()) View.GONE else View.VISIBLE
             holder.playBtn.setOnClickListener { onPlayClick(item) }
             holder.selectedOverlay.visibility = if (selected) View.VISIBLE else View.GONE

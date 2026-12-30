@@ -258,7 +258,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
         val unreadNow = loadedChapters.count { !isChapterRead(it) }
         if (loadedChapters.isNotEmpty()) {
-            h.heroMeta.text = "${loadedChapters.size} CH · %02d UNREAD".format(unreadNow)
+            h.heroMeta.text = "${loadedChapters.size} CH · $unreadNow UNREAD"
             h.heroMeta.visibility = View.VISIBLE
         } else {
             h.heroMeta.visibility = View.GONE
