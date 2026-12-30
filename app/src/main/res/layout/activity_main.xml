@@ -120,7 +120,7 @@
         android:paddingHorizontal="16dp"
         android:paddingVertical="6dp"
         android:textAllCaps="true"
-        android:textColor="#FFFF3B30"
+        android:textColor="#FFFAFAFA"
         android:textSize="10.5sp"
         android:visibility="gone" />
 
@@ -157,7 +157,7 @@
                 android:paddingBottom="4dp"
                 android:text="FROM EXTENSIONS"
                 android:textAllCaps="true"
-                android:textColor="#FFFF3B30"
+                android:textColor="#FFA1A1AA"
                 android:textSize="10.5sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
@@ -211,7 +211,7 @@
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
                     android:text="LOCAL READING"
-                    android:textColor="#FFFF3B30"
+                    android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
@@ -249,7 +249,7 @@
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
                     android:text="LIBRARY UPDATES"
-                    android:textColor="#FFFF3B30"
+                    android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
@@ -282,7 +282,7 @@
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
                     android:text="SYNC &amp; BACKUP"
-                    android:textColor="#FFFF3B30"
+                    android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
@@ -339,7 +339,7 @@
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
                     android:text="STORAGE"
-                    android:textColor="#FFFF3B30"
+                    android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 

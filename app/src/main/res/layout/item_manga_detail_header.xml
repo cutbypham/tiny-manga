@@ -5,7 +5,7 @@
     android:orientation="vertical"
     android:paddingBottom="4dp">
 
-    <!-- Hero header: sharp editorial cover + title + vermilion source -->
+    <!-- Hero header: sharp editorial cover + title + monochrome source -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -50,7 +50,7 @@
                 android:letterSpacing="0.1"
                 android:maxLines="1"
                 android:textAllCaps="true"
-                android:textColor="#FFFF3B30"
+                android:textColor="#FFD4D4D8"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:visibility="gone" />

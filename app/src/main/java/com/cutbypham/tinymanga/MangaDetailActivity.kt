@@ -204,7 +204,7 @@ class MangaDetailActivity : AppCompatActivity() {
         }
 
         val fav = LibraryStore.isFavorite(this, seriesId)
-        val tint = if (fav) 0xFFFF3B30.toInt() else 0xFF71717A.toInt()
+        val tint = if (fav) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt()
         h.libIcon.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
         h.libIcon.setColorFilter(tint)
         h.libLabel.text = if (fav) "SAVED" else "SAVE"
@@ -662,7 +662,7 @@ class MangaDetailActivity : AppCompatActivity() {
             if (!read) {
                 val sp = android.text.SpannableString(labelText)
                 sp.setSpan(
-                    android.text.style.ForegroundColorSpan(0xFFFF3B30.toInt()),
+                    android.text.style.ForegroundColorSpan(0xFFFFFFFF.toInt()),
                     0,
                     1,
                     android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE

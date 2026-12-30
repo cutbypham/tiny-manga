@@ -6,7 +6,7 @@
         <item name="android:statusBarColor">#FF000000</item>
         <item name="android:navigationBarColor">#FF000000</item>
         <item name="colorPrimary">#FFFAFAFA</item>
-        <item name="colorAccent">#FFFF3B30</item>
+        <item name="colorAccent">#FFFFFFFF</item>
         <item name="android:textColorPrimary">#FFFAFAFA</item>
         <item name="android:textColorSecondary">#FF71717A</item>
     </style>
