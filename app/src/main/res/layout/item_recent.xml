@@ -3,24 +3,37 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?android:attr/selectableItemBackground"
-    android:orientation="vertical"
-    android:paddingVertical="12dp">
+    android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/tvItemTitle"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#FFF4F4F5"
-        android:textSize="15sp" />
+        android:orientation="vertical"
+        android:paddingVertical="13dp">
 
-    <TextView
-        android:id="@+id/tvItemMeta"
+        <TextView
+            android:id="@+id/tvItemTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFF4F4F5"
+            android:textSize="14.5sp" />
+
+        <TextView
+            android:id="@+id/tvItemMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FF71717A"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <View
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:textColor="#FF9A9AA0"
-        android:textSize="12sp" />
+        android:layout_height="1dp"
+        android:background="#FF141418" />
 
 </LinearLayout>
