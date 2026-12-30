@@ -32,6 +32,28 @@
             android:layout_weight="1" />
 
         <ImageButton
+            android:id="@+id/btnDetailMarkAllRead"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Mark all chapters read"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_check_all"
+            android:tint="#FFFAFAFA" />
+
+        <ImageButton
+            android:id="@+id/btnDetailWeb"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Open in WebView"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_web"
+            android:tint="#FFFAFAFA" />
+
+        <ImageButton
             android:id="@+id/btnDetailRefresh"
             android:layout_width="40dp"
             android:layout_height="40dp"
@@ -40,17 +62,6 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh"
-            android:tint="#FFFAFAFA" />
-
-        <ImageButton
-            android:id="@+id/btnDetailMore"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="More"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_more_vert"
             android:tint="#FFFAFAFA" />
     </LinearLayout>
 

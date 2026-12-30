@@ -160,34 +160,30 @@ class MangaDetailActivity : AppCompatActivity() {
         })
 
         findViewById<ImageButton>(R.id.btnDetailBack).setOnClickListener { finish() }
-        findViewById<ImageButton>(R.id.btnDetailRefresh).setOnClickListener { loadChapters(silentRefresh = false) }
-        findViewById<ImageButton>(R.id.btnDetailMore).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setItems(arrayOf("Mark all chapters read", "Open in WebView")) { _, which ->
-                    if (which == 0 && loadedChapters.isNotEmpty()) {
-                        val pairs = loadedChapters.map { it.url to it.name }
-                        val nums = loadedChapters.map { it.chapter_number }
-                        loadedChapters.forEach {
-                            readUrls.add(it.url)
-                            readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
-                            readKeys.add(ProgressStore.normalizeId(it.name))
-                        }
-                        LibraryStore.markChaptersRead(
-                            context = this,
-                            seriesId = seriesId,
-                            chapters = pairs,
-                            read = true,
-                            chapterNumbers = nums,
-                            exactKnownChapters = loadedChapters.size,
-                            exactUnreadCount = 0
-                        )
-                        refreshChapterUi()
-                    } else if (which == 1) {
-                        openWebView()
-                    }
+        findViewById<ImageButton>(R.id.btnDetailMarkAllRead).setOnClickListener {
+            if (loadedChapters.isNotEmpty()) {
+                val pairs = loadedChapters.map { it.url to it.name }
+                val nums = loadedChapters.map { it.chapter_number }
+                loadedChapters.forEach {
+                    readUrls.add(it.url)
+                    readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
+                    readKeys.add(ProgressStore.normalizeId(it.name))
                 }
-                .show()
+                LibraryStore.markChaptersRead(
+                    context = this,
+                    seriesId = seriesId,
+                    chapters = pairs,
+                    read = true,
+                    chapterNumbers = nums,
+                    exactKnownChapters = loadedChapters.size,
+                    exactUnreadCount = 0
+                )
+                refreshChapterUi()
+                Toast.makeText(this, "Marked all chapters read", Toast.LENGTH_SHORT).show()
+            }
         }
+        findViewById<ImageButton>(R.id.btnDetailWeb).setOnClickListener { openWebView() }
+        findViewById<ImageButton>(R.id.btnDetailRefresh).setOnClickListener { loadChapters(silentRefresh = false) }
 
         val rv = findViewById<RecyclerView>(R.id.rvChapters)
         adapter = ChapterAdapter(
