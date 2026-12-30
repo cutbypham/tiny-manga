@@ -157,12 +157,25 @@ class MangaDetailActivity : AppCompatActivity() {
             }
         }
 
-        btnResume.setOnClickListener {
-            if (loadedChapters.isEmpty()) return@setOnClickListener
-            // Pick oldest unread chapter (Mihon-style next up), or last chapter if all read
-            val nextUnread = loadedChapters.asReversed().firstOrNull { it.url !in readUrls }
+        fun pickResumeChapter(): SChapter? {
+            if (loadedChapters.isEmpty()) return null
+            // Prefer the oldest unread chapter that sits ABOVE the highest read chapter
+            // (so unread promo Chapter 0 doesn't hijack Resume when Ch. 1–23 are already read).
+            val readIndices = loadedChapters.indices.filter { loadedChapters[it].url in readUrls }
+            if (readIndices.isNotEmpty()) {
+                val highestReadIdx = readIndices.minOrNull()!! // loadedChapters is newest-first
+                val newerUnread = (highestReadIdx - 1 downTo 0)
+                    .map { loadedChapters[it] }
+                    .firstOrNull { it.url !in readUrls }
+                if (newerUnread != null) return newerUnread
+            }
+            return loadedChapters.asReversed().firstOrNull { it.url !in readUrls }
                 ?: loadedChapters.first()
-            openChapter(nextUnread, loadedChapters.indexOf(nextUnread))
+        }
+
+        btnResume.setOnClickListener {
+            val target = pickResumeChapter() ?: return@setOnClickListener
+            openChapter(target, loadedChapters.indexOf(target))
         }
 
         adapter = ChapterAdapter(
@@ -294,7 +307,16 @@ class MangaDetailActivity : AppCompatActivity() {
                 val dupNote = if (dupRemoved > 0) " (-$dupRemoved dup)" else ""
                 tvStatus.text = "${chapters.size} chapters$dupNote · $unreadNow unread · hold for options"
                 if (chapters.isNotEmpty()) {
-                    val nextUnread = chapters.asReversed().firstOrNull { it.url !in readUrls }
+                    val readIndices = chapters.indices.filter { chapters[it].url in readUrls }
+                    val nextUnread = if (readIndices.isNotEmpty()) {
+                        val highestReadIdx = readIndices.minOrNull()!!
+                        (highestReadIdx - 1 downTo 0)
+                            .map { chapters[it] }
+                            .firstOrNull { it.url !in readUrls }
+                            ?: chapters.asReversed().firstOrNull { it.url !in readUrls }
+                    } else {
+                        chapters.asReversed().firstOrNull { it.url !in readUrls }
+                    }
                     btnResume.text = when {
                         readUrls.isEmpty() -> "Start Reading"
                         nextUnread != null -> "Resume · ${nextUnread.name}"
