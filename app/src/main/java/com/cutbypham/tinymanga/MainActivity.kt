@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnHeaderMore: ImageButton
     private lateinit var etMainSearch: EditText
     private lateinit var tvUpdateBanner: TextView
+    private lateinit var tvStorageStatus: TextView
     private lateinit var tvBackupStatus: TextView
     private lateinit var btnToggleAutoBackup: Button
     private lateinit var tvAppUpdateStatus: TextView
@@ -135,14 +136,16 @@ class MainActivity : AppCompatActivity() {
     ) { uri ->
         if (uri != null) {
             persistReadWritePermission(uri)
-            BackupManager.setBackupTreeUri(this, uri)
+            StorageManager.setStorageTreeUri(this, uri)
+            ChapterDownloader.clearCache()
             refreshBackupStatus()
             executor.execute {
+                StorageManager.ensureSubfolders(this)
                 val res = BackupManager.runAutoBackupBlocking(this, force = true)
                 runOnUiThread {
                     refreshBackupStatus()
                     if (res.isSuccess) {
-                        Toast.makeText(this, "Backup folder updated", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Storage folder set (autobackup/ & downloads/)", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -193,6 +196,7 @@ class MainActivity : AppCompatActivity() {
         btnHeaderMore = findViewById(R.id.btnHeaderMore)
         etMainSearch = findViewById(R.id.etMainSearch)
         tvUpdateBanner = findViewById(R.id.tvUpdateBanner)
+        tvStorageStatus = findViewById(R.id.tvStorageStatus)
         tvBackupStatus = findViewById(R.id.tvBackupStatus)
         btnToggleAutoBackup = findViewById(R.id.btnToggleAutoBackup)
         tvAppUpdateStatus = findViewById(R.id.tvAppUpdateStatus)
@@ -343,15 +347,17 @@ class MainActivity : AppCompatActivity() {
             BackupManager.setAutoBackupEnabled(this, next)
             refreshBackupStatus()
         }
-        findViewById<Button>(R.id.btnBackupFolder).setOnClickListener {
+        findViewById<Button>(R.id.btnStorageLocation).setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("Auto-backup folder")
-                .setItems(arrayOf("Choose backup folder", "Use default app folder", "Back up now")) { _, which ->
+                .setTitle("Storage location")
+                .setItems(arrayOf("Choose custom folder (Mihon-style)", "Use default app folder", "Back up now")) { _, which ->
                     when (which) {
                         0 -> pickBackupFolderLauncher.launch(null)
                         1 -> {
-                            BackupManager.setBackupTreeUri(this, null)
+                            StorageManager.setStorageTreeUri(this, null)
+                            ChapterDownloader.clearCache()
                             refreshBackupStatus()
+                            Toast.makeText(this, "Using default app storage", Toast.LENGTH_SHORT).show()
                         }
                         2 -> {
                             Toast.makeText(this, "Creating backup...", Toast.LENGTH_SHORT).show()
@@ -1054,16 +1060,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshBackupStatus() {
+        val loc = StorageManager.getStorageLabel(this)
+        tvStorageStatus.text = "$loc · autobackup/ & downloads/"
         val enabled = BackupManager.isAutoBackupEnabled(this)
         btnToggleAutoBackup.text = "AUTO-BACKUP (24H): ${if (enabled) "ON" else "OFF"}"
-        val loc = BackupManager.getBackupLocationLabel(this)
         val lastMs = BackupManager.getLastBackupMs(this)
         tvBackupStatus.text = if (lastMs > 0L) {
             val fmt = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH)
             val txt = Instant.ofEpochMilli(lastMs).atZone(ZoneId.systemDefault()).format(fmt)
-            "$loc · Last backup: $txt"
+            "Last backup: $txt · Every 24 hours"
         } else {
-            "$loc · Auto-backup every 24 hours"
+            "Auto-backup every 24 hours"
         }
     }
 

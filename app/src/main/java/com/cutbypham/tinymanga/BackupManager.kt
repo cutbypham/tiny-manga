@@ -65,34 +65,13 @@ object BackupManager {
             .apply()
     }
 
-    fun getBackupTreeUri(context: Context): Uri? {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_BACKUP_TREE_URI, null) ?: return null
-        return runCatching { Uri.parse(raw) }.getOrNull()
-    }
+    fun getBackupTreeUri(context: Context): Uri? = StorageManager.getStorageTreeUri(context)
 
-    fun setBackupTreeUri(context: Context, uri: Uri?) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .apply {
-                if (uri == null) remove(KEY_BACKUP_TREE_URI)
-                else putString(KEY_BACKUP_TREE_URI, uri.toString())
-            }
-            .apply()
-    }
+    fun setBackupTreeUri(context: Context, uri: Uri?) = StorageManager.setStorageTreeUri(context, uri)
 
-    fun getBackupLocationLabel(context: Context): String {
-        val tree = getBackupTreeUri(context)
-        if (tree != null) {
-            val seg = tree.lastPathSegment?.substringAfter(':')?.ifBlank { null }
-            return seg ?: "Custom folder"
-        }
-        return "App backups folder"
-    }
+    fun getBackupLocationLabel(context: Context): String = StorageManager.getStorageLabel(context)
 
-    fun defaultBackupDir(context: Context): File =
-        File(context.getExternalFilesDir("backups") ?: File(context.filesDir, "backups"), "")
-            .apply { mkdirs() }
+    fun defaultBackupDir(context: Context): File = StorageManager.defaultAutoBackupDir(context)
 
     fun exportToUri(context: Context, uri: Uri): Result<ExportSummary> = runCatching {
         val (gzBytes, summary) = buildBackup(context)
@@ -158,46 +137,31 @@ object BackupManager {
 
     private fun writeToTree(context: Context, treeUri: Uri, fileName: String, gzBytes: ByteArray) {
         val resolver = context.contentResolver
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        val docUri = DocumentsContract.createDocument(
-            resolver,
-            parentDocUri,
-            "application/octet-stream",
-            fileName
-        ) ?: error("Failed to create backup document")
-        resolver.openOutputStream(docUri)?.use { out ->
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val backupDocId = StorageManager.findOrCreateSubdir(context, treeUri, rootDocId, StorageManager.DIR_AUTOBACKUP)
+            ?: error("Cannot create autobackup/ folder")
+        StorageManager.createOrReplaceFile(
+            context = context,
+            treeUri = treeUri,
+            parentDocId = backupDocId,
+            fileName = fileName,
+            mimeType = "application/octet-stream"
+        ) { out ->
             out.write(gzBytes)
-            out.flush()
-        } ?: error("Cannot write backup document")
+        } ?: error("Failed to create backup document")
 
-        // Rotate old auto-backups in SAF folder
+        // Rotate old auto-backups in autobackup/ folder
         runCatching {
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-            val cols = arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED
-            )
-            val found = mutableListOf<Triple<String, String, Long>>()
-            resolver.query(childrenUri, cols, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val docId = cursor.getString(0) ?: continue
-                    val name = cursor.getString(1) ?: continue
-                    val mod = if (cursor.isNull(2)) 0L else cursor.getLong(2)
-                    if (name.startsWith(AUTO_PREFIX) && name.endsWith(".tachibk")) {
-                        found.add(Triple(docId, name, mod))
-                    }
-                }
-            }
+            val found = StorageManager.listChildren(context, treeUri, backupDocId)
+                .filter { it.name.startsWith(AUTO_PREFIX) && it.name.endsWith(".tachibk") }
             if (found.size > MAX_AUTO_BACKUPS) {
-                found.sortedByDescending { it.third }
+                found.sortedByDescending { it.lastModified }
                     .drop(MAX_AUTO_BACKUPS)
-                    .forEach { (docId, _, _) ->
+                    .forEach { entry ->
                         runCatching {
                             DocumentsContract.deleteDocument(
                                 resolver,
-                                DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
                             )
                         }
                     }

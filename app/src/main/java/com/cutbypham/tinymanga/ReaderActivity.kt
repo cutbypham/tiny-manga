@@ -201,9 +201,9 @@ class ReaderActivity : AppCompatActivity() {
 
         val chapterUrl = intent.getStringExtra(EXTRA_CHAPTER_URL)
         val chapterMemo = intent.getStringExtra(EXTRA_CHAPTER_MEMO)
-        val isOnline = onlineSourceId != -1L && !chapterUrl.isNullOrBlank()
-
         val uriRaw = intent.getStringExtra(EXTRA_URI)
+        val isOnline = uriRaw.isNullOrBlank() && onlineSourceId != -1L && !chapterUrl.isNullOrBlank()
+        currentChapterUrl = chapterUrl.orEmpty()
         if (!isOnline && uriRaw.isNullOrBlank()) {
             showMessage("Missing file URI.", allowRetry = false)
             return

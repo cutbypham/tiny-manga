@@ -144,6 +144,10 @@ class MangaDetailActivity : AppCompatActivity() {
         rv.adapter = adapter
 
         loadCover()
+        executor.execute {
+            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
+            runOnUiThread { adapter.notifyDataSetChanged() }
+        }
 
         val cached = ChapterCache.load(this, sourceId, mangaUrl)
         if (cached != null && cached.chapters.isNotEmpty()) {
@@ -151,6 +155,10 @@ class MangaDetailActivity : AppCompatActivity() {
             if (!cached.thumbnailUrl.isNullOrBlank() && thumbUrl.isNullOrBlank()) {
                 thumbUrl = cached.thumbnailUrl
                 loadCover()
+        executor.execute {
+            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
+            runOnUiThread { adapter.notifyDataSetChanged() }
+        }
             }
             lastRawCount = cached.rawCount
             loadedChapters = cached.chapters
@@ -330,8 +338,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private fun prewarmResumeChapter() {
         val target = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) } ?: return
-        val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, target.name)
-        if (offlineFile.exists() && offlineFile.length() > 0L) return
+        if (ChapterDownloader.isDownloaded(this, mangaTitle, target.name)) return
         val appCtx = applicationContext
         prewarmExecutor.execute {
             runCatching {
@@ -400,6 +407,10 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (details?.thumbnail_url?.isNotBlank() == true && thumbUrl.isNullOrBlank()) {
                     thumbUrl = details.thumbnail_url
                     loadCover()
+        executor.execute {
+            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
+            runOnUiThread { adapter.notifyDataSetChanged() }
+        }
                 }
                 readKeys.addAll(res.discoveredReadKeys)
                 lastRawCount = res.rawCount
@@ -468,22 +479,16 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private fun openChapter(ch: SChapter, idx: Int, autoShowHud: Boolean = false) {
         // Do NOT mark as read on open — ReaderActivity marks read when scrolled all the way to the bottom!
-        val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
-        if (offlineFile.exists() && offlineFile.length() > 0L) {
-            startActivity(Intent(this, ReaderActivity::class.java).apply {
-                putExtra(ReaderActivity.EXTRA_URI, Uri.fromFile(offlineFile).toString())
-                putExtra(ReaderActivity.EXTRA_IS_TREE, false)
-                putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
-                putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
-                putExtra(ReaderActivity.EXTRA_FROM_DETAIL, true)
-                if (autoShowHud) putExtra("auto_show_hud", true)
-            })
-        } else {
-            val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
-            val urls = ArrayList(loadedChapters.map { it.url })
-            val names = ArrayList(loadedChapters.map { it.name })
-            val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
-            startActivity(Intent(this, ReaderActivity::class.java).apply {
+        val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
+        val urls = ArrayList(loadedChapters.map { it.url })
+        val names = ArrayList(loadedChapters.map { it.name })
+        val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
+        val buildIntent: (Uri?) -> Intent = { offlineUri ->
+            Intent(this, ReaderActivity::class.java).apply {
+                if (offlineUri != null) {
+                    putExtra(ReaderActivity.EXTRA_URI, offlineUri.toString())
+                    putExtra(ReaderActivity.EXTRA_IS_TREE, false)
+                }
                 putExtra(ReaderActivity.EXTRA_SOURCE_ID, sourceId)
                 putExtra(ReaderActivity.EXTRA_SOURCE_NAME, sourceName)
                 putExtra(ReaderActivity.EXTRA_MANGA_URL, mangaUrl)
@@ -498,7 +503,15 @@ class MangaDetailActivity : AppCompatActivity() {
                 putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
                 putExtra(ReaderActivity.EXTRA_FROM_DETAIL, true)
                 if (autoShowHud) putExtra("auto_show_hud", true)
-            })
+            }
+        }
+        if (ChapterDownloader.isDownloaded(this, mangaTitle, ch.name)) {
+            executor.execute {
+                val offlineUri = ChapterDownloader.getChapterUri(this, mangaTitle, ch.name)
+                runOnUiThread { startActivity(buildIntent(offlineUri)) }
+            }
+        } else {
+            startActivity(buildIntent(null))
         }
     }
 
@@ -566,10 +579,14 @@ class MangaDetailActivity : AppCompatActivity() {
                     }
                     2 -> {
                         if (downloaded) {
-                            val f = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
-                            if (f.delete()) {
-                                Toast.makeText(this, "Deleted offline copy", Toast.LENGTH_SHORT).show()
-                                adapter.notifyDataSetChanged()
+                            executor.execute {
+                                val ok = ChapterDownloader.delete(this, mangaTitle, ch.name)
+                                runOnUiThread {
+                                    if (ok) {
+                                        Toast.makeText(this, "Deleted offline copy", Toast.LENGTH_SHORT).show()
+                                        adapter.notifyDataSetChanged()
+                                    }
+                                }
                             }
                         } else {
                             val httpSrc = source as? HttpSource

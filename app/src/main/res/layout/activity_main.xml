@@ -210,6 +210,41 @@
                     android:layout_marginBottom="4dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
+                    android:text="STORAGE LOCATION"
+                    android:textColor="#FFA1A1AA"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStorageStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:fontFamily="monospace"
+                    android:text="App storage · autobackup/ &amp; downloads/"
+                    android:textColor="#FF71717A"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnStorageLocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:text="STORAGE LOCATION"
+                    android:textAllCaps="true"
+                    android:textColor="#FF000000"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginBottom="4dp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.14"
                     android:text="BACKUP"
                     android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
@@ -229,14 +264,12 @@
                     android:id="@+id/btnExportBackup"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:background="@drawable/bg_btn_primary"
+                    android:background="@drawable/bg_btn"
                     android:fontFamily="monospace"
-                    android:letterSpacing="0.08"
                     android:text="EXPORT BACKUP (.TACHIBK)"
                     android:textAllCaps="true"
-                    android:textColor="#FF000000"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <Button
                     android:id="@+id/btnImportBackup"
@@ -258,18 +291,6 @@
                     android:background="@drawable/bg_btn"
                     android:fontFamily="monospace"
                     android:text="AUTO-BACKUP (24H): ON"
-                    android:textAllCaps="true"
-                    android:textColor="#FFFAFAFA"
-                    android:textSize="11.5sp" />
-
-                <Button
-                    android:id="@+id/btnBackupFolder"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_btn"
-                    android:fontFamily="monospace"
-                    android:text="AUTO-BACKUP FOLDER"
                     android:textAllCaps="true"
                     android:textColor="#FFFAFAFA"
                     android:textSize="11.5sp" />
@@ -347,7 +368,7 @@
                     android:layout_marginBottom="4dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
-                    android:text="STORAGE"
+                    android:text="CACHE"
                     android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />

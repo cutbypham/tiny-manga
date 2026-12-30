@@ -1,0 +1,176 @@
+package com.cutbypham.tinymanga
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.Log
+import java.io.File
+import java.io.OutputStream
+
+data class SafEntry(
+    val docId: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val lastModified: Long
+)
+
+/**
+ * Mihon-style unified Storage Location manager.
+ *
+ * When the user picks a custom SAF folder (e.g. `Documents/TinyManga`), both
+ * `autobackup/` and `downloads/<Manga>/<Chapter>.cbz` live inside it.
+ * Otherwise, defaults to visible external app storage (`Android/data/.../files/`).
+ */
+object StorageManager {
+    private const val PREFS_NAME = "tiny_manga_prefs"
+    private const val KEY_STORAGE_TREE_URI = "storage_tree_uri"
+    private const val LEGACY_KEY_BACKUP_TREE_URI = "auto_backup_tree_uri"
+
+    const val DIR_AUTOBACKUP = "autobackup"
+    const val DIR_DOWNLOADS = "downloads"
+
+    fun getStorageTreeUri(context: Context): Uri? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_STORAGE_TREE_URI, null)
+            ?: prefs.getString(LEGACY_KEY_BACKUP_TREE_URI, null)?.also { legacy ->
+                prefs.edit().putString(KEY_STORAGE_TREE_URI, legacy).remove(LEGACY_KEY_BACKUP_TREE_URI).apply()
+            }
+            ?: return null
+        return runCatching { Uri.parse(raw) }.getOrNull()
+    }
+
+    fun setStorageTreeUri(context: Context, uri: Uri?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(LEGACY_KEY_BACKUP_TREE_URI)
+            .apply {
+                if (uri == null) remove(KEY_STORAGE_TREE_URI)
+                else putString(KEY_STORAGE_TREE_URI, uri.toString())
+            }
+            .apply()
+    }
+
+    fun getStorageLabel(context: Context): String {
+        val tree = getStorageTreeUri(context)
+        if (tree != null) {
+            val seg = tree.lastPathSegment?.substringAfter(':')?.ifBlank { null }
+            return seg ?: "Custom folder"
+        }
+        return "App storage"
+    }
+
+    fun defaultAutoBackupDir(context: Context): File =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, DIR_AUTOBACKUP)
+            .apply { mkdirs() }
+
+    fun defaultDownloadsDir(context: Context): File =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, DIR_DOWNLOADS)
+            .apply { mkdirs() }
+
+    fun legacyDownloadsDir(context: Context): File =
+        File(context.filesDir, DIR_DOWNLOADS)
+
+    fun sanitizeSegment(name: String): String {
+        val cleaned = name
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', '.')
+            .take(100)
+        return cleaned.ifBlank { "untitled" }
+    }
+
+    fun ensureSubfolders(context: Context) {
+        val treeUri = getStorageTreeUri(context) ?: return
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            findOrCreateSubdir(context, treeUri, rootDocId, DIR_AUTOBACKUP)
+            findOrCreateSubdir(context, treeUri, rootDocId, DIR_DOWNLOADS)
+        }.onFailure {
+            Log.w("TinyMangaStorage", "Failed creating subfolders in custom storage location", it)
+        }
+    }
+
+    fun listChildren(context: Context, treeUri: Uri, parentDocId: String): List<SafEntry> {
+        val resolver = context.contentResolver
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val cols = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        val out = mutableListOf<SafEntry>()
+        runCatching {
+            resolver.query(childrenUri, cols, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    val mime = cursor.getString(2) ?: ""
+                    val size = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    val mod = if (cursor.isNull(4)) 0L else cursor.getLong(4)
+                    out.add(SafEntry(docId, name, mime, size, mod))
+                }
+            }
+        }
+        return out
+    }
+
+    fun findSubdir(context: Context, treeUri: Uri, parentDocId: String, name: String): String? {
+        return listChildren(context, treeUri, parentDocId)
+            .firstOrNull {
+                it.mime == DocumentsContract.Document.MIME_TYPE_DIR &&
+                    it.name.equals(name, ignoreCase = true)
+            }?.docId
+    }
+
+    fun findOrCreateSubdir(context: Context, treeUri: Uri, parentDocId: String, name: String): String? {
+        findSubdir(context, treeUri, parentDocId, name)?.let { return it }
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        val created = runCatching {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name
+            )
+        }.getOrNull() ?: return null
+        return runCatching { DocumentsContract.getDocumentId(created) }.getOrNull()
+    }
+
+    fun findChildDocId(context: Context, treeUri: Uri, parentDocId: String, fileName: String): String? {
+        return listChildren(context, treeUri, parentDocId)
+            .firstOrNull {
+                it.mime != DocumentsContract.Document.MIME_TYPE_DIR &&
+                    it.name.equals(fileName, ignoreCase = true)
+            }?.docId
+    }
+
+    fun createOrReplaceFile(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        fileName: String,
+        mimeType: String,
+        writer: (OutputStream) -> Unit
+    ): Uri? {
+        val resolver = context.contentResolver
+        findChildDocId(context, treeUri, parentDocId, fileName)?.let { oldId ->
+            runCatching {
+                DocumentsContract.deleteDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, oldId)
+                )
+            }
+        }
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        val docUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, fileName)
+            ?: return null
+        resolver.openOutputStream(docUri)?.use { out ->
+            writer(out)
+            out.flush()
+        } ?: error("Cannot open SAF output stream for $fileName")
+        return docUri
+    }
+}
