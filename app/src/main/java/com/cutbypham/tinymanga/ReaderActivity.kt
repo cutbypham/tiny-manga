@@ -65,6 +65,8 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var verticalScrubber: VerticalPageScrubberView
     private lateinit var btnPrevChapter: ImageButton
     private lateinit var btnNextChapter: ImageButton
+    private lateinit var btnModeVertical: Button
+    private lateinit var btnModePaged: Button
     private lateinit var readerErrorBox: LinearLayout
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
@@ -152,6 +154,8 @@ class ReaderActivity : AppCompatActivity() {
         verticalScrubber = findViewById(R.id.verticalScrubber)
         btnPrevChapter = findViewById(R.id.btnPrevChapter)
         btnNextChapter = findViewById(R.id.btnNextChapter)
+        btnModeVertical = findViewById(R.id.btnModeVertical)
+        btnModePaged = findViewById(R.id.btnModePaged)
         readerErrorBox = findViewById(R.id.readerErrorBox)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
         btnReaderRetry = findViewById(R.id.btnReaderRetry)
@@ -187,8 +191,8 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         findViewById<ImageButton>(R.id.btnReaderBack).setOnClickListener { finish() }
-        findViewById<ImageButton>(R.id.btnReaderTopManga).setOnClickListener { openMangaDetailPage() }
-        findViewById<ImageButton>(R.id.btnHudManga).setOnClickListener { openMangaDetailPage() }
+        btnModeVertical.setOnClickListener { setReadingMode(ProgressStore.MODE_VERTICAL) }
+        btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
         findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener {
             val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
             val targetUrl = currentChapterUrl.takeIf { it.startsWith("http") }
@@ -197,7 +201,6 @@ class ReaderActivity : AppCompatActivity() {
                 if (!targetUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, targetUrl)
             })
         }
-        findViewById<ImageButton>(R.id.btnHudMode).setOnClickListener { showModePicker() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
@@ -363,9 +366,12 @@ class ReaderActivity : AppCompatActivity() {
                     else -> 0
                 }.coerceIn(0, (comic.pageCount - 1).coerceAtLeast(0))
 
-                currentMode = intent.getStringExtra(EXTRA_MODE)
-                    ?: saved?.mode
-                    ?: ProgressStore.MODE_VERTICAL
+                val requestedMode = intent.getStringExtra(EXTRA_MODE) ?: saved?.mode
+                currentMode = if (requestedMode == ProgressStore.MODE_LTR) {
+                    ProgressStore.MODE_LTR
+                } else {
+                    ProgressStore.MODE_VERTICAL
+                }
 
                 readerErrorBox.visibility = View.GONE
                 tvReaderTitle.text = seriesTitle
@@ -422,36 +428,12 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
-    private fun openMangaDetailPage() {
-        if (fromDetail || onlineSourceId == -1L || mangaUrl.isBlank()) {
-            finish()
-            return
-        }
-        startActivity(Intent(this, MangaDetailActivity::class.java).apply {
-            putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, onlineSourceId)
-            putExtra(MangaDetailActivity.EXTRA_SOURCE_NAME, onlineSourceName)
-            putExtra(MangaDetailActivity.EXTRA_MANGA_URL, mangaUrl)
-            putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, seriesTitle)
-            putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, mangaThumb ?: "")
-        })
-        finish()
-    }
-
-    private fun showModePicker() {
-        val modes = arrayOf("Vertical (Webtoon)", "Paged RTL (Manga)", "Paged LTR")
-        AlertDialog.Builder(this)
-            .setTitle("Reading mode")
-            .setItems(modes) { _, which ->
-                currentMode = when (which) {
-                    1 -> ProgressStore.MODE_RTL
-                    2 -> ProgressStore.MODE_LTR
-                    else -> ProgressStore.MODE_VERTICAL
-                }
-                applyLayoutMode()
-                updateHud()
-                persistProgress()
-            }
-            .show()
+    private fun setReadingMode(mode: String) {
+        if (currentMode == mode) return
+        currentMode = mode
+        applyLayoutMode()
+        updateHud()
+        persistProgress()
     }
 
     private fun checkAndMarkChapterCompleted() {
@@ -511,11 +493,6 @@ class ReaderActivity : AppCompatActivity() {
         snapHelper = null
 
         val lm = when (currentMode) {
-            ProgressStore.MODE_RTL -> {
-                LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, true).also {
-                    snapHelper = PagerSnapHelper().also { s -> s.attachToRecyclerView(rvPages) }
-                }
-            }
             ProgressStore.MODE_LTR -> {
                 LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).also {
                     snapHelper = PagerSnapHelper().also { s -> s.attachToRecyclerView(rvPages) }
@@ -563,8 +540,8 @@ class ReaderActivity : AppCompatActivity() {
             return
         }
         when (zone) {
-            -1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) 1 else -1)
-            1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) -1 else 1)
+            -1 -> stepPage(-1)
+            1 -> stepPage(1)
         }
     }
 
@@ -611,6 +588,11 @@ class ReaderActivity : AppCompatActivity() {
         tvRailTotal.text = "$total"
         verticalScrubber.max = (total - 1).coerceAtLeast(0)
         verticalScrubber.progress = currentPage.coerceIn(0, verticalScrubber.max)
+        val isVert = currentMode != ProgressStore.MODE_LTR
+        btnModeVertical.setTextColor(if (isVert) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt())
+        btnModeVertical.setTypeface(null, if (isVert) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        btnModePaged.setTextColor(if (!isVert) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt())
+        btnModePaged.setTypeface(null, if (!isVert) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
 
     private fun persistProgress() {

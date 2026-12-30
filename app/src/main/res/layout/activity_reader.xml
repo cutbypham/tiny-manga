@@ -83,17 +83,6 @@
                     android:textColor="#FF71717A"
                     android:textSize="11sp" />
             </LinearLayout>
-
-            <ImageButton
-                android:id="@+id/btnReaderTopManga"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="Chapters"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_chapters"
-                android:tint="#FFFAFAFA" />
         </LinearLayout>
 
         <!-- Right-edge vertical scrubber rail -->
@@ -168,7 +157,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Slim bottom 3-icon bar -->
+        <!-- Slim bottom bar: Vertical | Paged | WebView -->
         <LinearLayout
             android:id="@+id/hudBottomBar"
             android:layout_width="match_parent"
@@ -177,42 +166,49 @@
             android:background="#F2000000"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingVertical="6dp">
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp">
 
-            <ImageButton
-                android:id="@+id/btnHudManga"
+            <Button
+                android:id="@+id/btnModeVertical"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="Back to manga page"
-                android:padding="11dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_chapters"
-                android:tint="#FFFAFAFA" />
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.08"
+                android:minWidth="0dp"
+                android:text="VERTICAL"
+                android:textAllCaps="true"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnModePaged"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.08"
+                android:minWidth="0dp"
+                android:text="PAGED"
+                android:textAllCaps="true"
+                android:textColor="#FF71717A"
+                android:textSize="10.5sp" />
 
             <ImageButton
                 android:id="@+id/btnHudWeb"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_icon_btn"
+                android:layout_width="44dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn"
                 android:contentDescription="Open in WebView"
-                android:padding="11dp"
+                android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_web"
-                android:tint="#FFFAFAFA" />
-
-            <ImageButton
-                android:id="@+id/btnHudMode"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="Reading mode"
-                android:padding="11dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_settings"
                 android:tint="#FFFAFAFA" />
         </LinearLayout>
     </FrameLayout>
