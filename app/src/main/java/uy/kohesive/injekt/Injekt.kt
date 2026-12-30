@@ -1,12 +1,11 @@
 package uy.kohesive.injekt
 
-import uy.kohesive.injekt.api.InjektFactory
 import uy.kohesive.injekt.api.InjektScope
 
 /**
- * Minimal Injekt compatibility shim used by Tachiyomi/Mihon extensions
- * to obtain Application and NetworkHelper from the host app.
+ * Minimal Injekt compatibility shim matching the real top-level JVM signature:
+ * `uy.kohesive.injekt.InjektKt.getInjekt()Luy/kohesive/injekt/api/InjektScope;`
  */
-object Injekt : InjektFactory by InjektScope
+var Injekt: InjektScope = InjektScope
 
-inline fun <reified T : Any> injectLazy(): Lazy<T> = lazy { InjektScope.get<T>() }
+inline fun <reified T : Any> injectLazy(): Lazy<T> = lazy { Injekt.get<T>() }
