@@ -5,10 +5,10 @@
     android:background="#FF000000"
     android:orientation="vertical">
 
-    <!-- Komikku-style top app bar with borderless vector icons -->
+    <!-- Minimal top app bar: Library keeps only Search + Update -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="54dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp">
@@ -33,17 +33,6 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_search"
-            android:tint="#FFE3E2E6" />
-
-        <ImageButton
-            android:id="@+id/btnHeaderFilter"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Sort and filter"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_filter"
             android:tint="#FFE3E2E6" />
 
         <ImageButton
@@ -90,7 +79,8 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_more_vert"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFE3E2E6"
+            android:visibility="gone" />
     </LinearLayout>
 
     <EditText
@@ -100,7 +90,7 @@
         android:layout_marginHorizontal="14dp"
         android:layout_marginBottom="8dp"
         android:background="@drawable/bg_input"
-        android:hint="Search library..."
+        android:hint="Search library &amp; extensions..."
         android:imeOptions="actionSearch"
         android:inputType="text"
         android:paddingHorizontal="14dp"
@@ -127,12 +117,42 @@
         android:layout_weight="1"
         android:paddingHorizontal="6dp">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvLibrary"
+        <LinearLayout
+            android:id="@+id/panelLibrary"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingBottom="10dp" />
+            android:orientation="vertical">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvLibrary"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:paddingBottom="10dp" />
+
+            <TextView
+                android:id="@+id/tvLibExtHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="10dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="4dp"
+                android:text="From Extensions"
+                android:textColor="#FFADC6FF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvLibExtHits"
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="10dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvRecent"
@@ -192,6 +212,34 @@
                     android:layout_marginTop="10dp"
                     android:background="@drawable/bg_btn"
                     android:text="@string/open_folder"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE3E2E6" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="Library updates"
+                    android:textColor="#FFADC6FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAutoUpdateStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="Checks for new chapters every 24 hours"
+                    android:textColor="#FF71717A"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnToggleAutoUpdate"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Auto-update library (24h): ON"
                     android:textAllCaps="false"
                     android:textColor="#FFE3E2E6" />
 
@@ -276,7 +324,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:gravity="center"
-                    android:text="tiny-manga v0.10.0 · zero built-in sources"
+                    android:text="tiny-manga v0.12.0 · zero built-in sources"
                     android:textColor="#FF52525B"
                     android:textSize="11.5sp" />
             </LinearLayout>
@@ -300,28 +348,28 @@
         android:layout_height="1dp"
         android:background="#FF18181D" />
 
-    <!-- Komikku-style bottom navigation bar with icon pill indicator -->
+    <!-- Icon-only bottom navigation bar (no text labels) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="68dp"
+        android:layout_height="56dp"
         android:background="#FF000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="6dp">
 
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tabLibrary"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:contentDescription="Library">
 
             <FrameLayout
                 android:id="@+id/pillLibrary"
                 android:layout_width="56dp"
-                android:layout_height="30dp"
+                android:layout_height="32dp"
+                android:layout_gravity="center"
                 android:background="@drawable/bg_nav_pill">
 
                 <ImageView
@@ -332,31 +380,21 @@
                     android:src="@drawable/ic_library"
                     android:tint="#FFFFFFFF" />
             </FrameLayout>
+        </FrameLayout>
 
-            <TextView
-                android:id="@+id/tvTabLibrary"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Library"
-                android:textColor="#FFADC6FF"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tabHistory"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:contentDescription="History">
 
             <FrameLayout
                 android:id="@+id/pillHistory"
                 android:layout_width="56dp"
-                android:layout_height="30dp">
+                android:layout_height="32dp"
+                android:layout_gravity="center">
 
                 <ImageView
                     android:id="@+id/ivTabHistory"
@@ -366,30 +404,21 @@
                     android:src="@drawable/ic_history"
                     android:tint="#FFA1A1AA" />
             </FrameLayout>
+        </FrameLayout>
 
-            <TextView
-                android:id="@+id/tvTabHistory"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="History"
-                android:textColor="#FFA1A1AA"
-                android:textSize="11.5sp" />
-        </LinearLayout>
-
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tabBrowse"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:contentDescription="Browse">
 
             <FrameLayout
                 android:id="@+id/pillBrowse"
                 android:layout_width="56dp"
-                android:layout_height="30dp">
+                android:layout_height="32dp"
+                android:layout_gravity="center">
 
                 <ImageView
                     android:id="@+id/ivTabBrowse"
@@ -399,30 +428,21 @@
                     android:src="@drawable/ic_browse"
                     android:tint="#FFA1A1AA" />
             </FrameLayout>
+        </FrameLayout>
 
-            <TextView
-                android:id="@+id/tvTabBrowse"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Browse"
-                android:textColor="#FFA1A1AA"
-                android:textSize="11.5sp" />
-        </LinearLayout>
-
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/tabMore"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:contentDescription="More">
 
             <FrameLayout
                 android:id="@+id/pillMore"
                 android:layout_width="56dp"
-                android:layout_height="30dp">
+                android:layout_height="32dp"
+                android:layout_gravity="center">
 
                 <ImageView
                     android:id="@+id/ivTabMore"
@@ -432,16 +452,7 @@
                     android:src="@drawable/ic_more_horiz"
                     android:tint="#FFA1A1AA" />
             </FrameLayout>
-
-            <TextView
-                android:id="@+id/tvTabMore"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="More"
-                android:textColor="#FFA1A1AA"
-                android:textSize="11.5sp" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 
 </LinearLayout>

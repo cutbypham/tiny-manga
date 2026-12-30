@@ -61,8 +61,8 @@ class ZoomableImageView @JvmOverloads constructor(
                 if (width > 0) {
                     val ratio = e.x / width.toFloat()
                     val zone = when {
-                        ratio < 0.3f -> -1
-                        ratio > 0.7f -> 1
+                        ratio < 0.25f -> -1
+                        ratio > 0.75f -> 1
                         else -> 0
                     }
                     onTapZone?.invoke(zone)

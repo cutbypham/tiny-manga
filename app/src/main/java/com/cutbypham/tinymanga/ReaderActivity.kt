@@ -1,5 +1,6 @@
 package com.cutbypham.tinymanga
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -15,9 +16,9 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -49,17 +50,19 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_CHAPTER_NAMES = "extra_chapter_names"
         const val EXTRA_CHAPTER_MEMOS = "extra_chapter_memos"
         const val EXTRA_CHAPTER_INDEX = "extra_chapter_index"
+        const val EXTRA_FROM_DETAIL = "extra_from_detail"
     }
 
     private lateinit var rvPages: RecyclerView
     private lateinit var hudOverlay: FrameLayout
     private lateinit var tvCornerPage: TextView
     private lateinit var tvReaderTitle: TextView
-    private lateinit var tvPageIndicator: TextView
-    private lateinit var btnModeToggle: Button
-    private lateinit var btnPrevChapter: Button
-    private lateinit var btnNextChapter: Button
-    private lateinit var seekPage: SeekBar
+    private lateinit var tvReaderChapter: TextView
+    private lateinit var tvRailCurrent: TextView
+    private lateinit var tvRailTotal: TextView
+    private lateinit var verticalScrubber: VerticalPageScrubberView
+    private lateinit var btnPrevChapter: ImageButton
+    private lateinit var btnNextChapter: ImageButton
     private lateinit var readerErrorBox: LinearLayout
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
@@ -68,6 +71,8 @@ class ReaderActivity : AppCompatActivity() {
     private val prefetchExecutor = Executors.newFixedThreadPool(2)
     private var openStartMs: Long = 0L
     private val firstPageLogged = AtomicBoolean(false)
+    private var markedCurrentRead = false
+    private var fromDetail = false
     private var source: ComicSource? = null
     private var seriesId: String = "untitled"
     private var seriesTitle: String = "tiny-manga"
@@ -120,22 +125,29 @@ class ReaderActivity : AppCompatActivity() {
                 hudTopBar.paddingRight,
                 hudTopBar.paddingBottom
             )
-            val lp = hudBottomBar.layoutParams as FrameLayout.LayoutParams
-            lp.bottomMargin = bars.bottom + (12 * resources.displayMetrics.density).toInt()
-            hudBottomBar.layoutParams = lp
+            hudBottomBar.setPadding(
+                hudBottomBar.paddingLeft,
+                hudBottomBar.paddingTop,
+                hudBottomBar.paddingRight,
+                bars.bottom + (6 * resources.displayMetrics.density).toInt()
+            )
             insets
         }
+        hudOverlay.setOnClickListener { toggleHud() }
         applyImmersiveMode(hideBars = true)
         tvCornerPage = findViewById(R.id.tvCornerPage)
         tvReaderTitle = findViewById(R.id.tvReaderTitle)
-        tvPageIndicator = findViewById(R.id.tvPageIndicator)
-        btnModeToggle = findViewById(R.id.btnModeToggle)
+        tvReaderChapter = findViewById(R.id.tvReaderChapter)
+        tvRailCurrent = findViewById(R.id.tvRailCurrent)
+        tvRailTotal = findViewById(R.id.tvRailTotal)
+        verticalScrubber = findViewById(R.id.verticalScrubber)
         btnPrevChapter = findViewById(R.id.btnPrevChapter)
         btnNextChapter = findViewById(R.id.btnNextChapter)
-        seekPage = findViewById(R.id.seekPage)
         readerErrorBox = findViewById(R.id.readerErrorBox)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
         btnReaderRetry = findViewById(R.id.btnReaderRetry)
+
+        fromDetail = intent.getBooleanExtra(EXTRA_FROM_DETAIL, false)
 
         btnReaderRetry.setOnClickListener {
             openComic(
@@ -149,24 +161,34 @@ class ReaderActivity : AppCompatActivity() {
             )
         }
 
-        seekPage.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    val total = source?.pageCount ?: return
-                    if (total > 0) {
-                        currentPage = progress.coerceIn(0, total - 1)
-                        rvPages.scrollToPosition(currentPage)
-                        updateHud()
-                    }
+        verticalScrubber.onProgressChanged = { progress, fromUser ->
+            if (fromUser) {
+                val total = source?.pageCount ?: 0
+                if (total > 0) {
+                    currentPage = progress.coerceIn(0, total - 1)
+                    rvPages.scrollToPosition(currentPage)
+                    updateHud()
+                    checkAndMarkChapterCompleted()
                 }
             }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {
-                persistProgress()
-            }
-        })
+        }
+        verticalScrubber.onStopTracking = {
+            persistProgress()
+            checkAndMarkChapterCompleted()
+        }
 
         findViewById<ImageButton>(R.id.btnReaderBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnReaderTopManga).setOnClickListener { openMangaDetailPage() }
+        findViewById<ImageButton>(R.id.btnHudManga).setOnClickListener { openMangaDetailPage() }
+        findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener {
+            val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
+            val targetUrl = currentChapterUrl.takeIf { it.startsWith("http") }
+                ?: httpSrc?.baseUrl?.takeIf { it.isNotBlank() }
+            startActivity(Intent(this, WebViewActivity::class.java).apply {
+                if (!targetUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, targetUrl)
+            })
+        }
+        findViewById<ImageButton>(R.id.btnHudMode).setOnClickListener { showModePicker() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
@@ -199,17 +221,6 @@ class ReaderActivity : AppCompatActivity() {
         btnNextChapter.setOnClickListener { openAdjacentChapter(-1) }
         updateChapterButtons()
 
-        btnModeToggle.setOnClickListener {
-            currentMode = when (currentMode) {
-                ProgressStore.MODE_VERTICAL -> ProgressStore.MODE_RTL
-                ProgressStore.MODE_RTL -> ProgressStore.MODE_LTR
-                else -> ProgressStore.MODE_VERTICAL
-            }
-            applyLayoutMode()
-            updateHud()
-            persistProgress()
-        }
-
         rvPages.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
@@ -218,11 +229,13 @@ class ReaderActivity : AppCompatActivity() {
                     currentPage = pos
                     updateHud()
                 }
+                checkAndMarkChapterCompleted()
             }
 
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     persistProgress()
+                    checkAndMarkChapterCompleted()
                 }
             }
         })
@@ -255,6 +268,7 @@ class ReaderActivity : AppCompatActivity() {
         lastOpenIsTree = isTree
         openStartMs = SystemClock.elapsedRealtime()
         firstPageLogged.set(false)
+        markedCurrentRead = false
 
         showMessage("Opening $chapterLabel...", allowRetry = false)
         source?.close()
@@ -301,16 +315,6 @@ class ReaderActivity : AppCompatActivity() {
                     "ReaderPageList: ${SystemClock.elapsedRealtime() - openStartMs}ms (${comic.pageCount} pages, cached=${(comic as? OnlineComicSource)?.pageListFromCache})"
                 )
 
-                if (isOnline && !chapterUrl.isNullOrBlank()) {
-                    LibraryStore.markChapterRead(
-                        context = this,
-                        seriesId = seriesId,
-                        chapterUrl = chapterUrl,
-                        read = true,
-                        chapterName = chapterLabel
-                    )
-                }
-
                 val saved = ProgressStore.loadAll(this)[seriesId]
                 val sameChapter = saved != null &&
                     ProgressStore.normalizeId(saved.chapter) == ProgressStore.normalizeId(chapterName)
@@ -325,7 +329,8 @@ class ReaderActivity : AppCompatActivity() {
                     ?: ProgressStore.MODE_VERTICAL
 
                 readerErrorBox.visibility = View.GONE
-                tvReaderTitle.text = "$seriesTitle\n$chapterName"
+                tvReaderTitle.text = seriesTitle
+                tvReaderChapter.text = chapterName
                 val screenWidth = resources.displayMetrics.widthPixels
                 val screenHeight = resources.displayMetrics.heightPixels
 
@@ -352,18 +357,22 @@ class ReaderActivity : AppCompatActivity() {
         if (chapterUrls.isEmpty() || chapterIndex < 0) return
         val nextIdx = chapterIndex + delta
         if (nextIdx !in chapterUrls.indices) return
+        // If advancing forward (delta < 0), mark the chapter just finished as read
+        if (delta < 0 && lastOpenIsOnline && currentChapterUrl.isNotBlank() && !markedCurrentRead) {
+            markedCurrentRead = true
+            LibraryStore.markChapterRead(
+                context = this,
+                seriesId = seriesId,
+                chapterUrl = currentChapterUrl,
+                read = true,
+                chapterName = chapterName
+            )
+        }
         chapterIndex = nextIdx
         val nextUrl = chapterUrls[nextIdx]
         val nextName = chapterNames.getOrElse(nextIdx) { "Ch. ${nextIdx + 1}" }
         val labelPrefix = if (delta < 0) "Next" else "Prev"
         Toast.makeText(this, "$labelPrefix: $nextName", Toast.LENGTH_SHORT).show()
-        LibraryStore.markChapterRead(
-            context = this,
-            seriesId = seriesId,
-            chapterUrl = nextUrl,
-            read = true,
-            chapterName = nextName
-        )
         openComic(
             isOnline = true,
             mangaTitle = seriesTitle,
@@ -373,6 +382,63 @@ class ReaderActivity : AppCompatActivity() {
             uri = null,
             isTree = false
         )
+    }
+
+    private fun openMangaDetailPage() {
+        if (fromDetail || onlineSourceId == -1L || mangaUrl.isBlank()) {
+            finish()
+            return
+        }
+        startActivity(Intent(this, MangaDetailActivity::class.java).apply {
+            putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, onlineSourceId)
+            putExtra(MangaDetailActivity.EXTRA_SOURCE_NAME, onlineSourceName)
+            putExtra(MangaDetailActivity.EXTRA_MANGA_URL, mangaUrl)
+            putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, seriesTitle)
+            putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, mangaThumb ?: "")
+        })
+        finish()
+    }
+
+    private fun showModePicker() {
+        val modes = arrayOf("Vertical (Webtoon)", "Paged RTL (Manga)", "Paged LTR")
+        AlertDialog.Builder(this)
+            .setTitle("Reading mode")
+            .setItems(modes) { _, which ->
+                currentMode = when (which) {
+                    1 -> ProgressStore.MODE_RTL
+                    2 -> ProgressStore.MODE_LTR
+                    else -> ProgressStore.MODE_VERTICAL
+                }
+                applyLayoutMode()
+                updateHud()
+                persistProgress()
+            }
+            .show()
+    }
+
+    private fun checkAndMarkChapterCompleted() {
+        if (!lastOpenIsOnline || currentChapterUrl.isBlank() || markedCurrentRead) return
+        val total = source?.pageCount ?: return
+        if (total <= 0) return
+        val lm = rvPages.layoutManager as? LinearLayoutManager ?: return
+        val finished = if (currentMode == ProgressStore.MODE_VERTICAL) {
+            total == 1 ||
+                lm.findLastCompletelyVisibleItemPosition() >= total - 1 ||
+                (lm.findLastVisibleItemPosition() >= total - 1 && !rvPages.canScrollVertically(1))
+        } else {
+            currentPage >= total - 1
+        }
+        if (finished) {
+            markedCurrentRead = true
+            LibraryStore.markChapterRead(
+                context = this,
+                seriesId = seriesId,
+                chapterUrl = currentChapterUrl,
+                read = true,
+                chapterName = chapterName
+            )
+            Log.i("TinyMangaPerf", "Marked chapter read at bottom: $chapterName")
+        }
     }
 
     private fun updateChapterButtons() {
@@ -402,19 +468,16 @@ class ReaderActivity : AppCompatActivity() {
 
         val lm = when (currentMode) {
             ProgressStore.MODE_RTL -> {
-                btnModeToggle.setText(R.string.mode_rtl)
                 LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, true).also {
                     snapHelper = PagerSnapHelper().also { s -> s.attachToRecyclerView(rvPages) }
                 }
             }
             ProgressStore.MODE_LTR -> {
-                btnModeToggle.setText(R.string.mode_ltr)
                 LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).also {
                     snapHelper = PagerSnapHelper().also { s -> s.attachToRecyclerView(rvPages) }
                 }
             }
             else -> {
-                btnModeToggle.setText(R.string.mode_vertical)
                 LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false)
             }
         }
@@ -499,11 +562,12 @@ class ReaderActivity : AppCompatActivity() {
     private fun updateHud() {
         val total = source?.pageCount ?: 0
         val label = if (total > 0) "${currentPage + 1} / $total" else "0 / 0"
-        tvPageIndicator.text = label
         tvCornerPage.text = label
         tvCornerPage.visibility = if (total > 0 && hudOverlay.visibility != View.VISIBLE) View.VISIBLE else View.GONE
-        seekPage.max = (total - 1).coerceAtLeast(0)
-        seekPage.progress = currentPage.coerceIn(0, seekPage.max)
+        tvRailCurrent.text = if (total > 0) "${currentPage + 1}" else "0"
+        tvRailTotal.text = "$total"
+        verticalScrubber.max = (total - 1).coerceAtLeast(0)
+        verticalScrubber.progress = currentPage.coerceIn(0, verticalScrubber.max)
     }
 
     private fun persistProgress() {
