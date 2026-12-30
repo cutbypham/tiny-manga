@@ -11,8 +11,8 @@ android {
         applicationId = "com.cutbypham.tinymanga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.13.0"
+        versionCode = 19
+        versionName = "0.13.1"
     }
 
     buildTypes {

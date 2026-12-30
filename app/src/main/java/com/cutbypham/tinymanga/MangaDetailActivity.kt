@@ -63,7 +63,6 @@ class MangaDetailActivity : AppCompatActivity() {
     private var coverBitmap: Bitmap? = null
     private var readUrls: MutableSet<String> = mutableSetOf()
     private var readKeys: MutableSet<String> = mutableSetOf()
-    private var lastReadChapter: String? = null
     private var sortReversed: Boolean = false
     private var descExpanded: Boolean = false
     private var thumbUrl: String? = null
@@ -84,7 +83,6 @@ class MangaDetailActivity : AppCompatActivity() {
         val savedEntry = LibraryStore.loadAll(this)[seriesId]
         readUrls = savedEntry?.readChapterUrls?.toMutableSet() ?: mutableSetOf()
         readKeys = savedEntry?.readChapterKeys?.toMutableSet() ?: mutableSetOf()
-        lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
 
         source = ExtensionHost.getCachedSource(sourceId, sourceName)
         if (sourceName.isBlank()) sourceName = source?.name.orEmpty()
@@ -139,7 +137,6 @@ class MangaDetailActivity : AppCompatActivity() {
             bindHeader = { vh -> bindHeaderView(vh) },
             isDownloaded = { ch -> ChapterDownloader.isDownloaded(this, mangaTitle, ch.name) },
             isRead = { ch -> isChapterRead(ch) },
-            isLastRead = { ch -> lastReadChapter != null && ch.name == lastReadChapter },
             onClick = { ch, idx -> openChapter(ch, idx) },
             onLongClick = { ch -> showChapterMenu(ch) }
         )
@@ -296,7 +293,6 @@ class MangaDetailActivity : AppCompatActivity() {
             readUrls = savedEntry.readChapterUrls.toMutableSet()
             readKeys = savedEntry.readChapterKeys.toMutableSet()
         }
-        lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
         if (loadedChapters.isNotEmpty()) {
             refreshChapterUi()
         } else {
@@ -616,7 +612,6 @@ class MangaDetailActivity : AppCompatActivity() {
         private val bindHeader: (HeaderVH) -> Unit,
         private val isDownloaded: (SChapter) -> Boolean,
         private val isRead: (SChapter) -> Boolean,
-        private val isLastRead: (SChapter) -> Boolean,
         private val onClick: (SChapter, Int) -> Unit,
         private val onLongClick: (SChapter) -> Unit
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -656,16 +651,15 @@ class MangaDetailActivity : AppCompatActivity() {
             val chPos = position - 1
             val item = items[chPos]
             val read = isRead(item)
-            val last = isLastRead(item)
             val downloaded = isDownloaded(item)
 
-            chHolder.itemView.alpha = if (read && !last) 0.36f else 1.0f
+            chHolder.itemView.alpha = if (read) 0.36f else 1.0f
             val labelText = buildString {
-                if (!read && !last) append("● ")
+                if (!read) append("● ")
                 append(item.name)
                 if (downloaded) append("  ↓")
             }
-            if (!read && !last) {
+            if (!read) {
                 val sp = android.text.SpannableString(labelText)
                 sp.setSpan(
                     android.text.style.ForegroundColorSpan(0xFFFF3B30.toInt()),
@@ -678,13 +672,9 @@ class MangaDetailActivity : AppCompatActivity() {
                 chHolder.title.text = labelText
             }
             chHolder.title.setTextColor(
-                when {
-                    last -> 0xFFFF3B30.toInt()
-                    read -> 0xFF71717A.toInt()
-                    else -> 0xFFFAFAFA.toInt()
-                }
+                if (read) 0xFF71717A.toInt() else 0xFFFAFAFA.toInt()
             )
-            chHolder.title.setTypeface(null, if (!read || last) Typeface.BOLD else Typeface.NORMAL)
+            chHolder.title.setTypeface(null, if (!read) Typeface.BOLD else Typeface.NORMAL)
 
             val dateStr = if (item.date_upload > 0L) {
                 runCatching {
@@ -692,11 +682,11 @@ class MangaDetailActivity : AppCompatActivity() {
                 }.getOrDefault("")
             } else ""
             chHolder.meta.text = listOfNotNull(
-                if (last) "Last read" else if (read) "Read" else "Unread",
+                if (read) "Read" else "Unread",
                 dateStr.ifBlank { null },
                 item.scanlator?.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
-            chHolder.meta.setTextColor(if (read && !last) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
+            chHolder.meta.setTextColor(if (read) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
             chHolder.itemView.setOnClickListener { onClick(item, chPos) }
             chHolder.itemView.setOnLongClickListener {
                 onLongClick(item)
