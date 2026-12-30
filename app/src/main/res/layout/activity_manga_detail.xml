@@ -26,16 +26,32 @@
             android:textColor="#FFF4F4F5"
             android:textSize="12sp" />
 
-        <TextView
-            android:id="@+id/tvDetailTitle"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="#FFF4F4F5"
-            android:textSize="16.5sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvDetailTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="#FFF4F4F5"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDetailSource"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FF71717A"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnDetailFav"
@@ -43,12 +59,12 @@
             android:layout_height="34dp"
             android:layout_marginStart="6dp"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_btn_accent"
-            android:paddingHorizontal="12dp"
-            android:text="Save"
+            android:background="@drawable/bg_btn"
+            android:paddingHorizontal="10dp"
+            android:text="+ Library"
             android:textAllCaps="false"
-            android:textColor="#FF000000"
-            android:textSize="11.5sp"
+            android:textColor="#FFF4F4F5"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <Button
@@ -57,7 +73,7 @@
             android:layout_height="34dp"
             android:background="@drawable/bg_btn"
             android:paddingHorizontal="10dp"
-            android:text="WebView"
+            android:text="Web"
             android:textAllCaps="false"
             android:textColor="#FFF4F4F5"
             android:textSize="11sp" />
@@ -67,7 +83,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        android:gravity="center_vertical"
+        android:gravity="top"
         android:orientation="horizontal">
 
         <ImageView
@@ -87,7 +103,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:lineSpacingExtra="2dp"
-            android:maxLines="5"
+            android:maxLines="4"
             android:textColor="#FFA1A1AA"
             android:textSize="13sp"
             android:visibility="gone" />
@@ -121,6 +137,19 @@
             android:layout_weight="1"
             android:textColor="#FF71717A"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnDetailRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_btn"
+            android:paddingHorizontal="12dp"
+            android:text="Retry"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnChapterSort"

@@ -2,6 +2,7 @@ package com.cutbypham.tinymanga
 
 import android.content.Context
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -9,8 +10,8 @@ import android.view.ScaleGestureDetector
 import androidx.appcompat.widget.AppCompatImageView
 
 /**
- * Minimal pure-View ImageView supporting pinch-to-zoom, double-tap zoom,
- * and tap-zone callbacks without external dependencies.
+ * Pure-View ImageView supporting pinch-to-zoom, double-tap zoom, smooth pan/drag
+ * with bounds clamping, and tap-zone callbacks without external dependencies.
  */
 class ZoomableImageView @JvmOverloads constructor(
     context: Context,
@@ -21,6 +22,7 @@ class ZoomableImageView @JvmOverloads constructor(
 
     private val matrixValues = FloatArray(9)
     private val imageMatrixWork = Matrix()
+    private val mappedRect = RectF()
     private var currentScale = 1f
     private val minScale = 1f
     private val maxScale = 3.5f
@@ -37,9 +39,10 @@ class ZoomableImageView @JvmOverloads constructor(
                     if (currentScale <= 1.01f) {
                         resetZoom()
                     } else {
-                        scaleType = ScaleType.MATRIX
                         imageMatrixWork.set(imageMatrix)
+                        scaleType = ScaleType.MATRIX
                         imageMatrixWork.postScale(applied, applied, detector.focusX, detector.focusY)
+                        clampTranslation()
                         imageMatrix = imageMatrixWork
                     }
                 }
@@ -52,6 +55,8 @@ class ZoomableImageView @JvmOverloads constructor(
     private val gestureDetector = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (width > 0) {
                     val ratio = e.x / width.toFloat()
@@ -69,12 +74,29 @@ class ZoomableImageView @JvmOverloads constructor(
                 if (currentScale > 1.05f) {
                     resetZoom()
                 } else {
-                    currentScale = 2.0f
-                    scaleType = ScaleType.MATRIX
                     imageMatrixWork.set(imageMatrix)
+                    scaleType = ScaleType.MATRIX
+                    currentScale = 2.0f
                     imageMatrixWork.postScale(2.0f, 2.0f, e.x, e.y)
+                    clampTranslation()
                     imageMatrix = imageMatrixWork
+                    parent?.requestDisallowInterceptTouchEvent(true)
                 }
+                return true
+            }
+
+            override fun onScroll(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                distanceX: Float,
+                distanceY: Float
+            ): Boolean {
+                if (currentScale <= 1.01f) return false
+                imageMatrixWork.set(imageMatrix)
+                imageMatrixWork.postTranslate(-distanceX, -distanceY)
+                clampTranslation()
+                imageMatrix = imageMatrixWork
+                parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
         }
@@ -83,14 +105,42 @@ class ZoomableImageView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
-        if (event.pointerCount > 1 || currentScale > 1.01f) {
+        val zoomed = currentScale > 1.01f
+        if (event.pointerCount > 1 || zoomed) {
             parent?.requestDisallowInterceptTouchEvent(true)
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
-            return true
+        } else {
+            parent?.requestDisallowInterceptTouchEvent(false)
         }
         return true
+    }
+
+    private fun clampTranslation() {
+        val d = drawable ?: return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        if (vw <= 0f || vh <= 0f) return
+
+        mappedRect.set(0f, 0f, d.intrinsicWidth.toFloat(), d.intrinsicHeight.toFloat())
+        imageMatrixWork.mapRect(mappedRect)
+
+        val dx = when {
+            mappedRect.width() <= vw -> (vw - mappedRect.width()) / 2f - mappedRect.left
+            mappedRect.left > 0f -> -mappedRect.left
+            mappedRect.right < vw -> vw - mappedRect.right
+            else -> 0f
+        }
+        val dy = when {
+            mappedRect.height() <= vh -> (vh - mappedRect.height()) / 2f - mappedRect.top
+            mappedRect.top > 0f -> -mappedRect.top
+            mappedRect.bottom < vh -> vh - mappedRect.bottom
+            else -> 0f
+        }
+        if (dx != 0f || dy != 0f) {
+            imageMatrixWork.postTranslate(dx, dy)
+        }
     }
 
     fun resetZoom() {

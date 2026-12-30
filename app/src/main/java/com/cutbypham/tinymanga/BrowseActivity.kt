@@ -29,6 +29,7 @@ class BrowseActivity : AppCompatActivity() {
     private val executor = Executors.newFixedThreadPool(4)
     private var source: CatalogueSource? = null
     private var sourceId: Long = -1L
+    private var sourceName: String = "Browse"
     private var currentQuery: String = ""
     private var useLatest: Boolean = false
     private var currentPage: Int = 1
@@ -38,6 +39,7 @@ class BrowseActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var etSearch: EditText
     private lateinit var btnLoadMore: Button
+    private lateinit var btnRetry: Button
     private lateinit var adapter: MangaGridAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,13 +47,14 @@ class BrowseActivity : AppCompatActivity() {
         setContentView(R.layout.activity_browse)
 
         sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
-        val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME) ?: "Browse"
-        source = ExtensionHost.getCatalogueSource(sourceId, this)
+        sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME) ?: "Browse"
+        source = ExtensionHost.getCatalogueSource(sourceId, this, sourceName)
 
         findViewById<TextView>(R.id.tvBrowseTitle).text = sourceName
         tvStatus = findViewById(R.id.tvBrowseStatus)
         etSearch = findViewById(R.id.etBrowseSearch)
         btnLoadMore = findViewById(R.id.btnBrowseMore)
+        btnRetry = findViewById(R.id.btnBrowseRetry)
 
         val httpSrc = source as? HttpSource
         val sourceClient = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
@@ -65,6 +68,7 @@ class BrowseActivity : AppCompatActivity() {
             ExtensionHost.pendingManga = manga
             startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                 putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
+                putExtra(MangaDetailActivity.EXTRA_SOURCE_NAME, sourceName)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_URL, manga.url)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, manga.title)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_DESC, manga.description ?: "")
@@ -72,8 +76,18 @@ class BrowseActivity : AppCompatActivity() {
                 putExtra(MangaDetailActivity.EXTRA_MANGA_MEMO, manga.memo?.toString() ?: "")
             })
         }
+        adapter.setLibraryIds(LibraryStore.loadAll(this).keys)
         rv.layoutManager = GridLayoutManager(this, 3)
         rv.adapter = adapter
+
+        val btnSettings = findViewById<Button>(R.id.btnBrowseSettings)
+        btnSettings.visibility = if (source is eu.kanade.tachiyomi.source.ConfigurableSource) View.VISIBLE else View.GONE
+        btnSettings.setOnClickListener {
+            startActivity(Intent(this, SourcePreferencesActivity::class.java).apply {
+                putExtra(SourcePreferencesActivity.EXTRA_SOURCE_ID, sourceId)
+                putExtra(SourcePreferencesActivity.EXTRA_SOURCE_NAME, "$sourceName Settings")
+            })
+        }
 
         val btnFeed = findViewById<Button>(R.id.btnBrowseFeed)
         btnFeed.visibility = if (source?.supportsLatest == true) View.VISIBLE else View.GONE
@@ -92,14 +106,8 @@ class BrowseActivity : AppCompatActivity() {
                 if (!baseUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, baseUrl)
             })
         }
-        btnWeb.setOnLongClickListener {
-            if (source is eu.kanade.tachiyomi.source.ConfigurableSource) {
-                startActivity(Intent(this, SourcePreferencesActivity::class.java).apply {
-                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_ID, sourceId)
-                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_NAME, sourceName)
-                })
-                true
-            } else false
+        btnRetry.setOnClickListener {
+            loadPage(currentPage.coerceAtLeast(1), append = false)
         }
         findViewById<Button>(R.id.btnBrowseSearch).setOnClickListener {
             currentQuery = etSearch.text?.toString()?.trim().orEmpty()
@@ -133,6 +141,7 @@ class BrowseActivity : AppCompatActivity() {
             else -> "Loading popular (p.$page)..."
         }
         btnLoadMore.visibility = View.GONE
+        btnRetry.visibility = View.GONE
 
         executor.execute {
             val result = runCatching {
@@ -149,7 +158,8 @@ class BrowseActivity : AppCompatActivity() {
                 if (mp == null) {
                     val err = result.exceptionOrNull()
                     android.util.Log.e("TinyMangaBrowse", "Browse failed for ${src.name}", err)
-                    tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}\nTry WebView button if the site requires manual login/verification."
+                    tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                    btnRetry.visibility = View.VISIBLE
                     return@runOnUiThread
                 }
                 if (!append) mangas.clear()
@@ -178,6 +188,13 @@ class BrowseActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::adapter.isInitialized) {
+            adapter.setLibraryIds(LibraryStore.loadAll(this).keys)
+        }
+    }
+
     override fun onDestroy() {
         executor.shutdownNow()
         super.onDestroy()
@@ -190,10 +207,18 @@ class BrowseActivity : AppCompatActivity() {
         private val onClick: (SManga) -> Unit
     ) : RecyclerView.Adapter<MangaGridAdapter.VH>() {
         private var items: List<SManga> = emptyList()
+        private var libraryIds: Set<String> = emptySet()
 
         fun submit(newItems: List<SManga>) {
             items = newItems
             notifyDataSetChanged()
+        }
+
+        fun setLibraryIds(ids: Set<String>) {
+            if (ids != libraryIds) {
+                libraryIds = ids
+                notifyDataSetChanged()
+            }
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -204,8 +229,11 @@ class BrowseActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
+            val inLib = ProgressStore.normalizeId(item.title) in libraryIds
             holder.title.text = item.title
-            holder.unread.visibility = View.GONE
+            holder.unread.visibility = if (inLib) View.VISIBLE else View.GONE
+            holder.unread.text = "In library"
+            holder.cover.alpha = if (inLib) 0.6f else 1.0f
             holder.cover.setImageBitmap(null)
             val thumb = item.thumbnail_url
             holder.cover.tag = thumb

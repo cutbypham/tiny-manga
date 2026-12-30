@@ -3,17 +3,26 @@ package com.cutbypham.tinymanga
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import eu.kanade.tachiyomi.network.NetworkHelper
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Lightweight disk cache for manga cover thumbnails & streamed pages.
+ * Lightweight memory + disk cache for manga cover thumbnails & streamed pages.
  * Automatically trims oldest files when exceeding maxBytes.
  */
 object ImageCache {
     private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L // 128 MB
+    private val writesSinceTrim = AtomicInteger(0)
+
+    private val coverMemCache = object : LruCache<String, Bitmap>(
+        minOf((Runtime.getRuntime().maxMemory() / 1024 / 10).toInt(), 16 * 1024).coerceAtLeast(2048)
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
 
     private fun dir(context: Context, bucket: String): File {
         return File(context.cacheDir, "img_cache/$bucket").apply { mkdirs() }
@@ -38,7 +47,10 @@ object ImageCache {
         runCatching {
             val file = keyFile(context, bucket, url)
             file.writeBytes(bytes)
-            trimIfNeeded(context)
+            if (writesSinceTrim.incrementAndGet() >= 25) {
+                writesSinceTrim.set(0)
+                trimIfNeeded(context)
+            }
         }
     }
 
@@ -49,6 +61,9 @@ object ImageCache {
         client: okhttp3.OkHttpClient = NetworkHelper.client,
         headers: okhttp3.Headers? = null
     ): Bitmap? {
+        val memKey = "$url@$targetWidth"
+        coverMemCache.get(memKey)?.takeIf { !it.isRecycled }?.let { return it }
+
         val cached = getBytes(context, "covers", url)
         val bytes = cached ?: runCatching {
             val builder = Request.Builder().url(url)
@@ -73,7 +88,9 @@ object ImageCache {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
         }
-        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }
+            .getOrNull()
+            ?.also { coverMemCache.put(memKey, it) }
     }
 
     private fun trimIfNeeded(context: Context) {

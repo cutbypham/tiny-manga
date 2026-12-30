@@ -54,8 +54,8 @@ object KomikkuBackupImporter {
                 var title = ""
                 var thumb: String? = null
                 var isFavorite = true // proto3 default in Tachiyomi/Komikku BackupManga
-                var totalChapters = 0
-                var readChapters = 0
+                val uniqueChapterKeys = mutableSetOf<String>()
+                val readUniqueKeys = mutableSetOf<String>()
                 val readUrls = mutableSetOf<String>()
                 val readKeys = mutableSetOf<String>()
                 val chapterNames = mutableMapOf<String, String>()
@@ -75,20 +75,28 @@ object KomikkuBackupImporter {
                             if (candidate.startsWith("http")) thumb = candidate
                         }
                         f2 == 16 && w2 == 2 -> {
-                            totalChapters++
                             var cu = ""
                             var cn = ""
                             var rd = false
                             var lp = 0
+                            var chNum = -1f
                             parseMessage(bytes, s2, e2) { f3, w3, v3, s3, e3 ->
                                 if (f3 == 1 && w3 == 2) cu = bytes.decodeToString(s3, e3)
                                 if (f3 == 2 && w3 == 2) cn = bytes.decodeToString(s3, e3)
                                 if (f3 == 4 && w3 == 0) rd = v3 != 0L
                                 if (f3 == 6 && w3 == 0) lp = v3.toInt().coerceAtLeast(0)
+                                if (f3 == 9 && w3 == 5 && e3 - s3 == 4) {
+                                    chNum = java.nio.ByteBuffer.wrap(bytes, s3, 4)
+                                        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                        .float
+                                }
                             }
+                            val canon = SourceChapterFetcher.canonicalChapterKey(cn, chNum)
+                            uniqueChapterKeys.add(canon)
                             if (rd) {
-                                readChapters++
+                                readUniqueKeys.add(canon)
                                 if (cu.isNotBlank()) readUrls.add(cu)
+                                readKeys.add(canon)
                                 if (cn.isNotBlank()) readKeys.add(ProgressStore.normalizeId(cn))
                             }
                             if (cu.isNotBlank()) {
@@ -116,7 +124,8 @@ object KomikkuBackupImporter {
                     val id = ProgressStore.normalizeId(title)
                     val srcName = sources[sourceId].orEmpty()
                     if (srcName.isNotBlank()) foundSources.add(srcName)
-                    val unread = (totalChapters - readChapters).coerceAtLeast(0)
+                    val totalUnique = uniqueChapterKeys.size
+                    val unread = (totalUnique - readUniqueKeys.size).coerceAtLeast(0)
                     val updatedIso = if (latestReadMs > 0L) {
                         runCatching { Instant.ofEpochMilli(latestReadMs).toString() }.getOrDefault(nowIso)
                     } else nowIso
@@ -129,7 +138,7 @@ object KomikkuBackupImporter {
                             sourceName = srcName,
                             mangaUrl = url,
                             thumbnailUrl = thumb,
-                            knownChapters = totalChapters,
+                            knownChapters = totalUnique,
                             unreadCount = unread,
                             readChapterUrls = readUrls,
                             readChapterKeys = readKeys,
@@ -149,7 +158,12 @@ object KomikkuBackupImporter {
                                 page = lastReadPage,
                                 mode = ProgressStore.MODE_VERTICAL,
                                 updatedAt = updatedIso,
-                                localUri = null
+                                localUri = null,
+                                sourceId = sourceId,
+                                sourceName = srcName,
+                                mangaUrl = url,
+                                thumbnailUrl = thumb,
+                                chapterUrl = latestChUrl
                             )
                         )
                         histCount++
@@ -201,7 +215,11 @@ object KomikkuBackupImporter {
                     onField(fieldNum, wireType, 0L, s, e)
                     p = e
                 }
-                5 -> p = (p + 4).coerceAtMost(end)
+                5 -> {
+                    val e = (p + 4).coerceAtMost(end)
+                    onField(fieldNum, wireType, 0L, p, e)
+                    p = e
+                }
                 1 -> p = (p + 8).coerceAtMost(end)
                 else -> return
             }

@@ -16,15 +16,15 @@
         <Button
             android:id="@+id/btnBrowseBack"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="10dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/bg_btn"
-            android:minWidth="56dp"
-            android:paddingHorizontal="12dp"
+            android:minWidth="46dp"
+            android:paddingHorizontal="8dp"
             android:text="Back"
             android:textAllCaps="false"
             android:textColor="#FFF4F4F5"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
 
         <TextView
             android:id="@+id/tvBrowseTitle"
@@ -34,31 +34,47 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#FFF4F4F5"
-            android:textSize="19sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnBrowseFeed"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
             android:background="@drawable/bg_btn"
-            android:paddingHorizontal="10dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="Popular"
             android:textAllCaps="false"
             android:textColor="#FFF4F4F5"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
+
+        <Button
+            android:id="@+id/btnBrowseSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_btn"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="Opts"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="10.5sp"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnBrowseWeb"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:background="@drawable/bg_btn"
-            android:paddingHorizontal="10dp"
-            android:text="WebView"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="Web"
             android:textAllCaps="false"
             android:textColor="#FFF4F4F5"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -97,14 +113,34 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvBrowseStatus"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
         android:layout_marginBottom="4dp"
-        android:textColor="#FF71717A"
-        android:textSize="11.5sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvBrowseStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#FF71717A"
+            android:textSize="11.5sp" />
+
+        <Button
+            android:id="@+id/btnBrowseRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_btn"
+            android:paddingHorizontal="12dp"
+            android:text="Retry"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="11sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvBrowse"

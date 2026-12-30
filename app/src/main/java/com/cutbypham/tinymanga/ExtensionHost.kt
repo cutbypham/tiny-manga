@@ -32,7 +32,9 @@ object ExtensionHost {
     private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
     private const val METADATA_NSFW = "tachiyomi.extension.nsfw"
 
-    private val sourceCache = mutableMapOf<Long, Source>()
+    private val sourceCache = java.util.concurrent.ConcurrentHashMap<Long, Source>()
+    @Volatile private var hasScanned = false
+    @Volatile private var lastExtensions: List<InstalledExtension> = emptyList()
 
     var pendingManga: eu.kanade.tachiyomi.source.model.SManga? = null
     var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
@@ -41,7 +43,7 @@ object ExtensionHost {
     fun getSource(id: Long, context: Context? = null, fallbackName: String? = null): Source? {
         sourceCache[id]?.let { return it }
         if (context != null) {
-            listInstalled(context)
+            if (!hasScanned) listInstalled(context, forceRefresh = false)
             sourceCache[id]?.let { return it }
             if (!fallbackName.isNullOrBlank()) {
                 return sourceCache.values.firstOrNull {
@@ -60,7 +62,9 @@ object ExtensionHost {
     fun getHttpSource(id: Long, context: Context? = null, fallbackName: String? = null): HttpSource? =
         getSource(id, context, fallbackName) as? HttpSource
 
-    fun listInstalled(context: Context): List<InstalledExtension> {
+    @Synchronized
+    fun listInstalled(context: Context, forceRefresh: Boolean = false): List<InstalledExtension> {
+        if (!forceRefresh && hasScanned) return lastExtensions
         val pm = context.packageManager
         val flags = PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA
 
@@ -113,7 +117,10 @@ object ExtensionHost {
                 )
             )
         }
-        return results.sortedBy { it.name.lowercase() }
+        val sorted = results.sortedBy { it.name.lowercase() }
+        lastExtensions = sorted
+        hasScanned = true
+        return sorted
     }
 
     private fun loadExtension(

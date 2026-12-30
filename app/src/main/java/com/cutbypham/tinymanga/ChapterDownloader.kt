@@ -33,7 +33,11 @@ object ChapterDownloader {
         chapter: SChapter,
         onProgress: (done: Int, total: Int) -> Unit
     ): Result<File> = runCatching {
-        val pages = source.fetchPageList(chapter).toBlocking().first()
+        val pages = kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(30_000L) {
+                source.getPageList(chapter)
+            }
+        }
         if (pages.isEmpty()) error("No pages returned")
 
         val outFile = chapterFile(context, mangaTitle, chapter.name)
@@ -41,11 +45,16 @@ object ChapterDownloader {
 
         ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
             pages.forEachIndexed { idx, page ->
-                if (page.imageUrl.isNullOrBlank()) {
-                    page.imageUrl = source.fetchImageUrl(page).toBlocking().first()
+                val bytes = kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(30_000L) {
+                        if (page.imageUrl.isNullOrBlank()) {
+                            page.imageUrl = source.getImageUrl(page)
+                        }
+                        source.getImage(page).use { resp ->
+                            resp.body?.bytes() ?: error("Empty image body at page ${idx + 1}")
+                        }
+                    }
                 }
-                val resp = source.fetchImage(page).toBlocking().first()
-                val bytes = resp.use { it.body?.bytes() ?: error("Empty image body at page ${idx + 1}") }
                 val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
                     ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
                 zip.putNextEntry(ZipEntry("%04d.%s".format(idx + 1, ext)))

@@ -1,15 +1,20 @@
 package com.cutbypham.tinymanga
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.util.LruCache
+import android.util.SparseIntArray
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
@@ -25,6 +30,9 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_INITIAL_PAGE = "extra_initial_page"
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_SOURCE_ID = "extra_source_id"
+        const val EXTRA_SOURCE_NAME = "extra_source_name"
+        const val EXTRA_MANGA_URL = "extra_manga_url"
+        const val EXTRA_MANGA_THUMB = "extra_manga_thumb"
         const val EXTRA_CHAPTER_URL = "extra_chapter_url"
         const val EXTRA_CHAPTER_NAME = "extra_chapter_name"
         const val EXTRA_CHAPTER_MEMO = "extra_chapter_memo"
@@ -36,20 +44,24 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private lateinit var rvPages: RecyclerView
-    private lateinit var hudOverlay: LinearLayout
+    private lateinit var hudOverlay: FrameLayout
+    private lateinit var tvCornerPage: TextView
     private lateinit var tvReaderTitle: TextView
     private lateinit var tvPageIndicator: TextView
     private lateinit var btnModeToggle: Button
     private lateinit var btnPrevChapter: Button
     private lateinit var btnNextChapter: Button
     private lateinit var seekPage: SeekBar
+    private lateinit var readerErrorBox: LinearLayout
     private lateinit var tvReaderMessage: TextView
+    private lateinit var btnReaderRetry: Button
 
     private val decodeExecutor = Executors.newFixedThreadPool(2)
     private var source: ComicSource? = null
     private var seriesId: String = "untitled"
     private var seriesTitle: String = "tiny-manga"
     private var chapterName: String = "1"
+    private var currentChapterUrl: String = ""
     private var rawUriString: String? = null
     private var currentMode: String = ProgressStore.MODE_VERTICAL
     private var currentPage: Int = 0
@@ -57,10 +69,27 @@ class ReaderActivity : AppCompatActivity() {
     private var pageAdapter: PageAdapter? = null
 
     private var onlineSourceId: Long = -1L
+    private var onlineSourceName: String = ""
+    private var mangaUrl: String = ""
+    private var mangaThumb: String? = null
     private var chapterUrls: List<String> = emptyList()
     private var chapterNames: List<String> = emptyList()
     private var chapterMemos: List<String> = emptyList()
     private var chapterIndex: Int = -1
+
+    private var lastOpenIsOnline: Boolean = false
+    private var lastOpenChapterUrl: String? = null
+    private var lastOpenChapterLabel: String = "1"
+    private var lastOpenChapterMemo: String? = null
+    private var lastOpenUri: Uri? = null
+    private var lastOpenIsTree: Boolean = false
+
+    private val pageCache = object : LruCache<Int, Bitmap>(
+        minOf((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt(), 48 * 1024).coerceAtLeast(8192)
+    ) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+    private val pageHeights = SparseIntArray()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,13 +98,28 @@ class ReaderActivity : AppCompatActivity() {
 
         rvPages = findViewById(R.id.rvPages)
         hudOverlay = findViewById(R.id.hudOverlay)
+        tvCornerPage = findViewById(R.id.tvCornerPage)
         tvReaderTitle = findViewById(R.id.tvReaderTitle)
         tvPageIndicator = findViewById(R.id.tvPageIndicator)
         btnModeToggle = findViewById(R.id.btnModeToggle)
         btnPrevChapter = findViewById(R.id.btnPrevChapter)
         btnNextChapter = findViewById(R.id.btnNextChapter)
         seekPage = findViewById(R.id.seekPage)
+        readerErrorBox = findViewById(R.id.readerErrorBox)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
+        btnReaderRetry = findViewById(R.id.btnReaderRetry)
+
+        btnReaderRetry.setOnClickListener {
+            openComic(
+                isOnline = lastOpenIsOnline,
+                mangaTitle = seriesTitle,
+                chapterUrl = lastOpenChapterUrl,
+                chapterLabel = lastOpenChapterLabel,
+                chapterMemo = lastOpenChapterMemo,
+                uri = lastOpenUri,
+                isTree = lastOpenIsTree
+            )
+        }
 
         seekPage.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -84,7 +128,7 @@ class ReaderActivity : AppCompatActivity() {
                     if (total > 0) {
                         currentPage = progress.coerceIn(0, total - 1)
                         rvPages.scrollToPosition(currentPage)
-                        tvPageIndicator.text = "${currentPage + 1} / $total"
+                        updateHud()
                     }
                 }
             }
@@ -97,6 +141,9 @@ class ReaderActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnReaderBack).setOnClickListener { finish() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
+        onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
+        mangaUrl = intent.getStringExtra(EXTRA_MANGA_URL).orEmpty()
+        mangaThumb = intent.getStringExtra(EXTRA_MANGA_THUMB)?.ifBlank { null }
         chapterUrls = intent.getStringArrayListExtra(EXTRA_CHAPTER_URLS) ?: emptyList()
         chapterNames = intent.getStringArrayListExtra(EXTRA_CHAPTER_NAMES) ?: emptyList()
         chapterMemos = intent.getStringArrayListExtra(EXTRA_CHAPTER_MEMOS) ?: emptyList()
@@ -108,7 +155,7 @@ class ReaderActivity : AppCompatActivity() {
 
         val uriRaw = intent.getStringExtra(EXTRA_URI)
         if (!isOnline && uriRaw.isNullOrBlank()) {
-            showMessage("Missing file URI.")
+            showMessage("Missing file URI.", allowRetry = false)
             return
         }
         rawUriString = uriRaw
@@ -116,9 +163,12 @@ class ReaderActivity : AppCompatActivity() {
         val uri = if (!isOnline) Uri.parse(uriRaw!!) else null
         chapterName = intent.getStringExtra(EXTRA_CHAPTER_NAME) ?: "1"
         val mangaTitle = intent.getStringExtra(EXTRA_MANGA_TITLE) ?: "tiny-manga"
+        seriesTitle = mangaTitle
+        seriesId = ProgressStore.normalizeId(seriesTitle)
 
-        btnPrevChapter.setOnClickListener { openAdjacentChapter(-1) }
-        btnNextChapter.setOnClickListener { openAdjacentChapter(1) }
+        // chapterUrls is newest-first: index + 1 is OLDER (Prev), index - 1 is NEWER (Next)
+        btnPrevChapter.setOnClickListener { openAdjacentChapter(+1) }
+        btnNextChapter.setOnClickListener { openAdjacentChapter(-1) }
         updateChapterButtons()
 
         btnModeToggle.setOnClickListener {
@@ -169,17 +219,34 @@ class ReaderActivity : AppCompatActivity() {
         uri: Uri?,
         isTree: Boolean
     ) {
-        showMessage("Opening...")
+        lastOpenIsOnline = isOnline
+        lastOpenChapterUrl = chapterUrl
+        lastOpenChapterLabel = chapterLabel
+        lastOpenChapterMemo = chapterMemo
+        lastOpenUri = uri
+        lastOpenIsTree = isTree
+
+        showMessage("Opening $chapterLabel...", allowRetry = false)
         source?.close()
         source = null
+        pageCache.evictAll()
+        pageHeights.clear()
         chapterName = chapterLabel
+        currentChapterUrl = chapterUrl.orEmpty()
 
         decodeExecutor.execute {
             val loaded = runCatching {
                 if (isOnline) {
-                    val httpSource = ExtensionHost.getHttpSource(onlineSourceId, this)
+                    val httpSource = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
                         ?: error("Extension source unavailable")
-                    OnlineComicSource(httpSource, mangaTitle, chapterUrl!!, chapterLabel, chapterMemo)
+                    OnlineComicSource(
+                        appContext = applicationContext,
+                        source = httpSource,
+                        title = mangaTitle,
+                        chapterUrl = chapterUrl!!,
+                        chapterName = chapterLabel,
+                        chapterMemoJson = chapterMemo
+                    )
                 } else {
                     ComicSourceLoader.open(this, uri!!, isTree)
                 }
@@ -191,7 +258,8 @@ class ReaderActivity : AppCompatActivity() {
                     loaded.getOrNull()?.close()
                     showMessage(
                         if (err != null) "Failed: ${err.javaClass.simpleName}: ${err.message.orEmpty()}"
-                        else "No readable images found."
+                        else "No readable images found.",
+                        allowRetry = true
                     )
                     return@runOnUiThread
                 }
@@ -199,29 +267,47 @@ class ReaderActivity : AppCompatActivity() {
                 seriesTitle = mangaTitle.ifBlank { comic.title }
                 seriesId = ProgressStore.normalizeId(seriesTitle)
 
+                if (isOnline && !chapterUrl.isNullOrBlank()) {
+                    LibraryStore.markChapterRead(
+                        context = this,
+                        seriesId = seriesId,
+                        chapterUrl = chapterUrl,
+                        read = true,
+                        chapterName = chapterLabel
+                    )
+                }
+
                 val saved = ProgressStore.loadAll(this)[seriesId]
-                currentPage = if (intent.hasExtra(EXTRA_INITIAL_PAGE) && !isOnline) {
-                    intent.getIntExtra(EXTRA_INITIAL_PAGE, 0)
-                } else {
-                    0
+                val sameChapter = saved != null &&
+                    ProgressStore.normalizeId(saved.chapter) == ProgressStore.normalizeId(chapterName)
+                currentPage = when {
+                    intent.hasExtra(EXTRA_INITIAL_PAGE) -> intent.getIntExtra(EXTRA_INITIAL_PAGE, 0)
+                    sameChapter -> saved!!.page
+                    else -> 0
                 }.coerceIn(0, (comic.pageCount - 1).coerceAtLeast(0))
 
                 currentMode = intent.getStringExtra(EXTRA_MODE)
                     ?: saved?.mode
                     ?: ProgressStore.MODE_VERTICAL
 
-                tvReaderMessage.visibility = View.GONE
-                tvReaderTitle.text = "$seriesTitle · $chapterName"
+                readerErrorBox.visibility = View.GONE
+                tvReaderTitle.text = "$seriesTitle\n$chapterName"
                 val screenWidth = resources.displayMetrics.widthPixels
+                val screenHeight = resources.displayMetrics.heightPixels
 
                 pageAdapter = PageAdapter(
                     source = comic,
                     targetWidth = screenWidth,
+                    minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360),
                     onTapZone = { zone -> handleTapZone(zone) }
                 )
                 rvPages.adapter = pageAdapter
                 applyLayoutMode()
                 updateChapterButtons()
+                if (intent.getBooleanExtra("auto_show_hud", false)) {
+                    intent.removeExtra("auto_show_hud")
+                    hudOverlay.visibility = View.VISIBLE
+                }
                 updateHud()
             }
         }
@@ -232,12 +318,22 @@ class ReaderActivity : AppCompatActivity() {
         val nextIdx = chapterIndex + delta
         if (nextIdx !in chapterUrls.indices) return
         chapterIndex = nextIdx
-        LibraryStore.markChapterRead(this, seriesId, chapterUrls[nextIdx], read = true)
+        val nextUrl = chapterUrls[nextIdx]
+        val nextName = chapterNames.getOrElse(nextIdx) { "Ch. ${nextIdx + 1}" }
+        val labelPrefix = if (delta < 0) "Next" else "Prev"
+        Toast.makeText(this, "$labelPrefix: $nextName", Toast.LENGTH_SHORT).show()
+        LibraryStore.markChapterRead(
+            context = this,
+            seriesId = seriesId,
+            chapterUrl = nextUrl,
+            read = true,
+            chapterName = nextName
+        )
         openComic(
             isOnline = true,
             mangaTitle = seriesTitle,
-            chapterUrl = chapterUrls[nextIdx],
-            chapterLabel = chapterNames.getOrElse(nextIdx) { "Ch. ${nextIdx + 1}" },
+            chapterUrl = nextUrl,
+            chapterLabel = nextName,
             chapterMemo = chapterMemos.getOrNull(nextIdx),
             uri = null,
             isTree = false
@@ -246,8 +342,9 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun updateChapterButtons() {
         val hasList = chapterUrls.size > 1 && chapterIndex in chapterUrls.indices
-        btnPrevChapter.visibility = if (hasList && chapterIndex > 0) View.VISIBLE else View.GONE
-        btnNextChapter.visibility = if (hasList && chapterIndex < chapterUrls.lastIndex) View.VISIBLE else View.GONE
+        // Newest-first list: Prev (older) exists when index < lastIndex; Next (newer) exists when index > 0
+        btnPrevChapter.visibility = if (hasList && chapterIndex < chapterUrls.lastIndex) View.VISIBLE else View.GONE
+        btnNextChapter.visibility = if (hasList && chapterIndex > 0) View.VISIBLE else View.GONE
     }
 
     override fun onPause() {
@@ -258,6 +355,7 @@ class ReaderActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         decodeExecutor.shutdownNow()
+        pageCache.evictAll()
         source?.close()
         source = null
     }
@@ -304,10 +402,26 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun handleTapZone(zone: Int) {
+        if (zone == 0) {
+            toggleHud()
+            return
+        }
+        if (currentMode == ProgressStore.MODE_VERTICAL) {
+            val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
+            if (zone < 0) {
+                rvPages.smoothScrollBy(0, -stepPx)
+            } else {
+                if (!rvPages.canScrollVertically(1) && chapterUrls.isNotEmpty() && chapterIndex > 0) {
+                    openAdjacentChapter(-1)
+                } else {
+                    rvPages.smoothScrollBy(0, stepPx)
+                }
+            }
+            return
+        }
         when (zone) {
             -1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) 1 else -1)
             1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) -1 else 1)
-            else -> toggleHud()
         }
     }
 
@@ -320,9 +434,9 @@ class ReaderActivity : AppCompatActivity() {
             rvPages.scrollToPosition(target)
             updateHud()
             persistProgress()
-        } else if (delta > 0 && chapterUrls.isNotEmpty() && chapterIndex in 0 until chapterUrls.lastIndex) {
-            // Auto-advance to next chapter when stepping past last page
-            openAdjacentChapter(1)
+        } else if (delta > 0 && chapterUrls.isNotEmpty() && chapterIndex > 0) {
+            // Newest-first list: stepping past last page advances to the newer chapter (index - 1)
+            openAdjacentChapter(-1)
         } else {
             toggleHud()
         }
@@ -330,11 +444,15 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun toggleHud() {
         hudOverlay.visibility = if (hudOverlay.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        updateHud()
     }
 
     private fun updateHud() {
         val total = source?.pageCount ?: 0
-        tvPageIndicator.text = if (total > 0) "${currentPage + 1} / $total" else "0 / 0"
+        val label = if (total > 0) "${currentPage + 1} / $total" else "0 / 0"
+        tvPageIndicator.text = label
+        tvCornerPage.text = label
+        tvCornerPage.visibility = if (total > 0 && hudOverlay.visibility != View.VISIBLE) View.VISIBLE else View.GONE
         seekPage.max = (total - 1).coerceAtLeast(0)
         seekPage.progress = currentPage.coerceIn(0, seekPage.max)
     }
@@ -351,19 +469,27 @@ class ReaderActivity : AppCompatActivity() {
                 page = currentPage.coerceIn(0, comic.pageCount - 1),
                 mode = currentMode,
                 updatedAt = ProgressStore.nowIso(),
-                localUri = rawUriString
+                localUri = rawUriString,
+                sourceId = onlineSourceId,
+                sourceName = onlineSourceName,
+                mangaUrl = mangaUrl,
+                thumbnailUrl = mangaThumb,
+                chapterUrl = currentChapterUrl
             )
         )
     }
 
-    private fun showMessage(text: String) {
+    private fun showMessage(text: String, allowRetry: Boolean) {
         tvReaderMessage.text = text
-        tvReaderMessage.visibility = View.VISIBLE
+        btnReaderRetry.visibility = if (allowRetry) View.VISIBLE else View.GONE
+        readerErrorBox.visibility = View.VISIBLE
+        tvCornerPage.visibility = View.GONE
     }
 
     private inner class PageAdapter(
         private val source: ComicSource,
         private val targetWidth: Int,
+        private val minPlaceholderHeight: Int,
         private val onTapZone: (Int) -> Unit
     ) : RecyclerView.Adapter<PageAdapter.PageVH>() {
 
@@ -392,20 +518,56 @@ class ReaderActivity : AppCompatActivity() {
                 if (isVertical) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
             )
             holder.imageView.layoutParams = lp
+            holder.imageView.minimumHeight = if (isVertical) {
+                pageHeights.get(position, minPlaceholderHeight)
+            } else {
+                0
+            }
             holder.imageView.resetZoom()
-            holder.imageView.setImageBitmap(null)
             holder.imageView.tag = position
             holder.pending?.cancel(true)
 
-            holder.pending = decodeExecutor.submit {
-                val bmp = PageDecoder.decode(source, position, targetWidth)
-                holder.imageView.post {
-                    if (holder.imageView.tag == position && bmp != null) {
-                        holder.imageView.setImageBitmap(bmp)
-                    } else {
-                        bmp?.recycle()
+            val cached = pageCache.get(position)
+            if (cached != null && !cached.isRecycled) {
+                holder.imageView.setImageBitmap(cached)
+                if (isVertical && cached.width > 0) {
+                    val estH = (cached.height.toLong() * targetWidth / cached.width).toInt()
+                    if (estH > 0) {
+                        pageHeights.put(position, estH)
+                        holder.imageView.minimumHeight = estH
                     }
                 }
+                schedulePrefetch(position)
+                return
+            }
+
+            holder.imageView.setImageBitmap(null)
+            holder.pending = decodeExecutor.submit {
+                val bmp = PageDecoder.decode(source, position, targetWidth)
+                if (bmp != null) {
+                    pageCache.put(position, bmp)
+                }
+                holder.imageView.post {
+                    if (holder.imageView.tag == position && bmp != null && !bmp.isRecycled) {
+                        if (isVertical && bmp.width > 0) {
+                            val estH = (bmp.height.toLong() * targetWidth / bmp.width).toInt()
+                            if (estH > 0) {
+                                pageHeights.put(position, estH)
+                                holder.imageView.minimumHeight = estH
+                            }
+                        }
+                        holder.imageView.setImageBitmap(bmp)
+                    }
+                }
+                schedulePrefetch(position)
+            }
+        }
+
+        private fun schedulePrefetch(position: Int) {
+            val online = source as? OnlineComicSource ?: return
+            decodeExecutor.execute {
+                online.prefetch(position + 1)
+                online.prefetch(position + 2)
             }
         }
 

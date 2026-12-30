@@ -14,7 +14,12 @@ data class ReadingProgress(
     val page: Int,
     val mode: String,
     val updatedAt: String,
-    val localUri: String? = null
+    val localUri: String? = null,
+    val sourceId: Long = -1L,
+    val sourceName: String = "",
+    val mangaUrl: String = "",
+    val thumbnailUrl: String? = null,
+    val chapterUrl: String = ""
 )
 
 /**
@@ -71,13 +76,31 @@ object ProgressStore {
     fun save(context: Context, entry: ReadingProgress) {
         val current = loadAll(context).toMutableMap()
         val existing = current[entry.id]
-        val mergedEntry = if (existing != null && entry.localUri == null) {
-            entry.copy(localUri = existing.localUri)
+        val mergedEntry = if (existing != null) {
+            entry.copy(
+                localUri = entry.localUri ?: existing.localUri,
+                sourceId = if (entry.sourceId != -1L) entry.sourceId else existing.sourceId,
+                sourceName = entry.sourceName.ifBlank { existing.sourceName },
+                mangaUrl = entry.mangaUrl.ifBlank { existing.mangaUrl },
+                thumbnailUrl = entry.thumbnailUrl ?: existing.thumbnailUrl,
+                chapterUrl = entry.chapterUrl.ifBlank { existing.chapterUrl }
+            )
         } else {
             entry
         }
         current[entry.id] = mergedEntry
 
+        writeAll(context, current)
+    }
+
+    fun remove(context: Context, id: String) {
+        val current = loadAll(context).toMutableMap()
+        if (current.remove(id) != null) {
+            writeAll(context, current)
+        }
+    }
+
+    private fun writeAll(context: Context, current: Map<String, ReadingProgress>) {
         val json = serialize(current)
         writeAtomic(localFile(context), json)
 
@@ -100,10 +123,23 @@ object ProgressStore {
         for ((id, item) in incoming) {
             val prev = target[id]
             if (prev == null || isNewer(item.updatedAt, prev.updatedAt)) {
-                val keptUri = item.localUri ?: prev?.localUri
-                target[id] = if (keptUri != item.localUri) item.copy(localUri = keptUri) else item
-            } else if (prev.localUri == null && item.localUri != null) {
-                target[id] = prev.copy(localUri = item.localUri)
+                target[id] = item.copy(
+                    localUri = item.localUri ?: prev?.localUri,
+                    sourceId = if (item.sourceId != -1L) item.sourceId else (prev?.sourceId ?: -1L),
+                    sourceName = item.sourceName.ifBlank { prev?.sourceName.orEmpty() },
+                    mangaUrl = item.mangaUrl.ifBlank { prev?.mangaUrl.orEmpty() },
+                    thumbnailUrl = item.thumbnailUrl ?: prev?.thumbnailUrl,
+                    chapterUrl = item.chapterUrl.ifBlank { prev?.chapterUrl.orEmpty() }
+                )
+            } else {
+                target[id] = prev.copy(
+                    localUri = prev.localUri ?: item.localUri,
+                    sourceId = if (prev.sourceId != -1L) prev.sourceId else item.sourceId,
+                    sourceName = prev.sourceName.ifBlank { item.sourceName },
+                    mangaUrl = prev.mangaUrl.ifBlank { item.mangaUrl },
+                    thumbnailUrl = prev.thumbnailUrl ?: item.thumbnailUrl,
+                    chapterUrl = prev.chapterUrl.ifBlank { item.chapterUrl }
+                )
             }
         }
     }
@@ -146,7 +182,12 @@ object ProgressStore {
                 page = obj.optInt("page", 0).coerceAtLeast(0),
                 mode = obj.optString("mode", MODE_VERTICAL),
                 updatedAt = obj.optString("updatedAt", ""),
-                localUri = obj.optString("localUri", "").ifBlank { null }
+                localUri = obj.optString("localUri", "").ifBlank { null },
+                sourceId = obj.optLong("sourceId", -1L),
+                sourceName = obj.optString("sourceName", ""),
+                mangaUrl = obj.optString("mangaUrl", ""),
+                thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
+                chapterUrl = obj.optString("chapterUrl", "")
             )
         }
         return result
@@ -161,6 +202,12 @@ object ProgressStore {
                 .put("page", item.page)
                 .put("mode", item.mode)
                 .put("updatedAt", item.updatedAt)
+            if (!item.localUri.isNullOrBlank()) obj.put("localUri", item.localUri)
+            if (item.sourceId != -1L) obj.put("sourceId", item.sourceId)
+            if (item.sourceName.isNotBlank()) obj.put("sourceName", item.sourceName)
+            if (item.mangaUrl.isNotBlank()) obj.put("mangaUrl", item.mangaUrl)
+            if (!item.thumbnailUrl.isNullOrBlank()) obj.put("thumbnailUrl", item.thumbnailUrl)
+            if (item.chapterUrl.isNotBlank()) obj.put("chapterUrl", item.chapterUrl)
             itemsObj.put(id, obj)
         }
         val root = JSONObject()

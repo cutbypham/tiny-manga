@@ -53,7 +53,7 @@ class ExtensionsActivity : AppCompatActivity() {
                     .show()
             }
         }
-        adapter.onLongClick = { ext ->
+        adapter.onSettingsClick = { ext ->
             val enSources = ext.sources.filter { it.lang.equals("en", ignoreCase = true) }
             val s = (if (enSources.isNotEmpty()) enSources else ext.sources).firstOrNull()
             if (s is eu.kanade.tachiyomi.source.ConfigurableSource) {
@@ -65,6 +65,7 @@ class ExtensionsActivity : AppCompatActivity() {
                 Toast.makeText(this, "No settings for ${ext.name}", Toast.LENGTH_SHORT).show()
             }
         }
+        adapter.onLongClick = { ext -> adapter.onSettingsClick?.invoke(ext) }
         rvExtensions.layoutManager = LinearLayoutManager(this)
         rvExtensions.adapter = adapter
 
@@ -77,7 +78,7 @@ class ExtensionsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val list = ExtensionHost.listInstalled(this)
+        val list = ExtensionHost.listInstalled(this, forceRefresh = true)
         adapter.submit(list)
         tvEmptyExtensions.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         val repos = ExtensionRepoClient.getRepos(this)
@@ -183,6 +184,7 @@ class ExtensionsActivity : AppCompatActivity() {
         private val onClick: (InstalledExtension) -> Unit
     ) : RecyclerView.Adapter<ExtAdapter.VH>() {
         var onLongClick: ((InstalledExtension) -> Unit)? = null
+        var onSettingsClick: ((InstalledExtension) -> Unit)? = null
         private var items: List<InstalledExtension> = emptyList()
 
         fun submit(newItems: List<InstalledExtension>) {
@@ -201,8 +203,9 @@ class ExtensionsActivity : AppCompatActivity() {
             val nsfwTag = if (item.isNsfw) " · 18+" else ""
             holder.name.text = "${item.name} v${item.versionName}$nsfwTag"
             val hasSettings = item.sources.any { it is eu.kanade.tachiyomi.source.ConfigurableSource }
-            val settingsHint = if (hasSettings) "\nHold for extension settings" else ""
-            holder.meta.text = "${item.pkgName}\n${item.status}$settingsHint"
+            holder.meta.text = "${item.pkgName}\n${item.status}"
+            holder.btnSettings.visibility = if (hasSettings) View.VISIBLE else View.GONE
+            holder.btnSettings.setOnClickListener { onSettingsClick?.invoke(item) }
             holder.itemView.setOnClickListener { onClick(item) }
             holder.itemView.setOnLongClickListener {
                 onLongClick?.invoke(item)
@@ -215,6 +218,7 @@ class ExtensionsActivity : AppCompatActivity() {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val name: TextView = view.findViewById(R.id.tvExtName)
             val meta: TextView = view.findViewById(R.id.tvExtMeta)
+            val btnSettings: Button = view.findViewById(R.id.btnExtSettings)
         }
     }
 }

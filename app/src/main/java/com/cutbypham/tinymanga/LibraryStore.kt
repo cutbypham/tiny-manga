@@ -79,24 +79,93 @@ object LibraryStore {
         seriesId: String,
         chapterUrl: String,
         read: Boolean = true,
-        chapterName: String? = null
+        chapterName: String? = null,
+        chapterNumber: Float = -1f,
+        exactKnownChapters: Int? = null,
+        exactUnreadCount: Int? = null
+    ) {
+        val chapters = listOf(chapterUrl to chapterName.orEmpty())
+        val nums = if (chapterNumber >= 0f) listOf(chapterNumber) else emptyList()
+        markChaptersRead(
+            context = context,
+            seriesId = seriesId,
+            chapters = chapters,
+            read = read,
+            chapterNumbers = nums,
+            exactKnownChapters = exactKnownChapters,
+            exactUnreadCount = exactUnreadCount
+        )
+    }
+
+    fun markChaptersRead(
+        context: Context,
+        seriesId: String,
+        chapters: List<Pair<String, String>>,
+        read: Boolean = true,
+        chapterNumbers: List<Float> = emptyList(),
+        exactKnownChapters: Int? = null,
+        exactUnreadCount: Int? = null
     ) {
         val map = loadAll(context).toMutableMap()
         val entry = map[seriesId] ?: return
         val nextUrls = entry.readChapterUrls.toMutableSet()
         val nextKeys = entry.readChapterKeys.toMutableSet()
-        val key = chapterName?.let { ProgressStore.normalizeId(it) }?.takeIf { it.isNotBlank() }
-        val c1 = if (read) nextUrls.add(chapterUrl) else nextUrls.remove(chapterUrl)
-        val c2 = if (key != null) {
-            if (read) nextKeys.add(key) else nextKeys.remove(key)
-        } else false
-        if (!c1 && !c2) return
-        val readEst = maxOf(nextUrls.size, nextKeys.size)
-        val newUnread = (entry.knownChapters - readEst).coerceAtLeast(0)
+        var changed = false
+        chapters.forEachIndexed { idx, (url, name) ->
+            if (url.isNotBlank()) {
+                if (if (read) nextUrls.add(url) else nextUrls.remove(url)) changed = true
+            }
+            if (name.isNotBlank()) {
+                val num = chapterNumbers.getOrNull(idx) ?: -1f
+                val canon = SourceChapterFetcher.canonicalChapterKey(name, num)
+                val norm = ProgressStore.normalizeId(name)
+                if (if (read) nextKeys.add(canon) else nextKeys.remove(canon)) changed = true
+                if (norm.isNotBlank() && (if (read) nextKeys.add(norm) else nextKeys.remove(norm))) changed = true
+            }
+        }
+        val nextKnown = exactKnownChapters ?: entry.knownChapters
+        val nextUnread = exactUnreadCount ?: run {
+            val readEst = maxOf(nextUrls.size, nextKeys.size)
+            (nextKnown - readEst).coerceAtLeast(0)
+        }
+        if (!changed && nextKnown == entry.knownChapters && nextUnread == entry.unreadCount) return
         map[seriesId] = entry.copy(
             readChapterUrls = nextUrls,
             readChapterKeys = nextKeys,
-            unreadCount = newUnread,
+            knownChapters = nextKnown,
+            unreadCount = nextUnread,
+            updatedAt = ProgressStore.nowIso()
+        )
+        writeAll(context, map)
+    }
+
+    fun syncChapterStats(
+        context: Context,
+        seriesId: String,
+        knownChapters: Int,
+        unreadCount: Int,
+        extraReadKeys: Set<String> = emptySet(),
+        thumbnailUrl: String? = null
+    ) {
+        val map = loadAll(context).toMutableMap()
+        val entry = map[seriesId] ?: return
+        val nextKeys = entry.readChapterKeys.toMutableSet()
+        val keysChanged = nextKeys.addAll(extraReadKeys)
+        val nextThumb = thumbnailUrl?.takeIf { it.isNotBlank() } ?: entry.thumbnailUrl
+        if (
+            !keysChanged &&
+            entry.knownChapters == knownChapters &&
+            entry.unreadCount == unreadCount &&
+            entry.thumbnailUrl == nextThumb
+        ) {
+            return
+        }
+        map[seriesId] = entry.copy(
+            knownChapters = knownChapters,
+            unreadCount = unreadCount,
+            readChapterKeys = nextKeys,
+            thumbnailUrl = nextThumb,
+            lastCheckedAt = ProgressStore.nowIso(),
             updatedAt = ProgressStore.nowIso()
         )
         writeAll(context, map)

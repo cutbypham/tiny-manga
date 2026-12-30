@@ -35,6 +35,7 @@ class SourcePreferencesActivity : AppCompatActivity() {
                     SourcePrefsFragment().apply {
                         arguments = Bundle().apply {
                             putLong(EXTRA_SOURCE_ID, sourceId)
+                            putString(EXTRA_SOURCE_NAME, sourceName.removeSuffix(" Settings"))
                         }
                     }
                 )
@@ -45,7 +46,8 @@ class SourcePreferencesActivity : AppCompatActivity() {
     class SourcePrefsFragment : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             val sourceId = arguments?.getLong(EXTRA_SOURCE_ID, -1L) ?: -1L
-            val source = ExtensionHost.getSource(sourceId, requireContext()) as? ConfigurableSource
+            val sourceName = arguments?.getString(EXTRA_SOURCE_NAME)
+            val source = ExtensionHost.getSource(sourceId, requireContext(), sourceName) as? ConfigurableSource
             val screen: PreferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
             if (source != null) {
                 preferenceManager.sharedPreferencesName = source.getPreferenceKey()
