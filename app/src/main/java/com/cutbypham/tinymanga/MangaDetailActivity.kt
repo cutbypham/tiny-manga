@@ -35,7 +35,10 @@ class MangaDetailActivity : AppCompatActivity() {
     private lateinit var adapter: ChapterAdapter
 
     private var loadedChapters: List<SChapter> = emptyList()
+    private var sortReversed: Boolean = false
     private var thumbUrl: String? = null
+    private lateinit var ivCover: android.widget.ImageView
+    private lateinit var btnSort: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,11 +52,13 @@ class MangaDetailActivity : AppCompatActivity() {
         val seriesId = ProgressStore.normalizeId(mangaTitle)
 
         findViewById<TextView>(R.id.tvDetailTitle).text = mangaTitle
+        ivCover = findViewById(R.id.ivDetailCover)
         tvDesc = findViewById(R.id.tvDetailDesc)
         tvDesc.text = initialDesc
         tvDesc.visibility = if (initialDesc.isNotBlank()) View.VISIBLE else View.GONE
         tvStatus = findViewById(R.id.tvDetailStatus)
         btnFav = findViewById(R.id.btnDetailFav)
+        btnSort = findViewById(R.id.btnChapterSort)
 
         val source = ExtensionHost.getSource(sourceId, this)
         val mangaMemoRaw = intent.getStringExtra(EXTRA_MANGA_MEMO)
@@ -109,9 +114,11 @@ class MangaDetailActivity : AppCompatActivity() {
             })
         }
 
+        val lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
         val rv = findViewById<RecyclerView>(R.id.rvChapters)
         adapter = ChapterAdapter(
             isDownloaded = { ch -> ChapterDownloader.isDownloaded(this, mangaTitle, ch.name) },
+            isLastRead = { ch -> lastReadChapter != null && ch.name == lastReadChapter },
             onClick = { ch, idx ->
                 val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
                 if (offlineFile.exists() && offlineFile.length() > 0L) {
@@ -122,6 +129,7 @@ class MangaDetailActivity : AppCompatActivity() {
                         putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
                     })
                 } else {
+                    val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
                     val urls = ArrayList(loadedChapters.map { it.url })
                     val names = ArrayList(loadedChapters.map { it.name })
                     val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
@@ -134,7 +142,7 @@ class MangaDetailActivity : AppCompatActivity() {
                         putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
                         putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
                         putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, idx)
+                        putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
                     })
                 }
             },
@@ -162,6 +170,32 @@ class MangaDetailActivity : AppCompatActivity() {
         )
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
+
+        btnSort.setOnClickListener {
+            sortReversed = !sortReversed
+            btnSort.text = if (sortReversed) "Oldest" else "Newest"
+            adapter.submit(if (sortReversed) loadedChapters.reversed() else loadedChapters)
+        }
+
+        if (!thumbUrl.isNullOrBlank()) {
+            val coverUrl = thumbUrl!!
+            executor.execute {
+                val httpSrc = source as? HttpSource
+                val bmp = ImageCache.loadCoverBitmap(
+                    context = applicationContext,
+                    url = coverUrl,
+                    targetWidth = 240,
+                    client = runCatching { httpSrc?.client }.getOrNull() ?: eu.kanade.tachiyomi.network.NetworkHelper.client,
+                    headers = runCatching { httpSrc?.headers }.getOrNull()
+                )
+                runOnUiThread {
+                    if (bmp != null) {
+                        ivCover.setImageBitmap(bmp)
+                        ivCover.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
 
         if (source == null) {
             tvStatus.text = "Source not available."
@@ -257,6 +291,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private class ChapterAdapter(
         private val isDownloaded: (SChapter) -> Boolean,
+        private val isLastRead: (SChapter) -> Boolean,
         private val onClick: (SChapter, Int) -> Unit,
         private val onLongClick: (SChapter) -> Unit
     ) : RecyclerView.Adapter<ChapterAdapter.VH>() {
@@ -275,8 +310,12 @@ class MangaDetailActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
-            val badge = if (isDownloaded(item)) " [offline]" else ""
+            val badge = buildString {
+                if (isLastRead(item)) append(" [last read]")
+                if (isDownloaded(item)) append(" [offline]")
+            }
             holder.title.text = item.name + badge
+            holder.title.setTextColor(if (isLastRead(item)) 0xFF93C5FD.toInt() else 0xFFF4F4F5.toInt())
             holder.meta.text = item.scanlator?.takeIf { it.isNotBlank() } ?: item.url
             holder.itemView.setOnClickListener { onClick(item, position) }
             holder.itemView.setOnLongClickListener {

@@ -182,8 +182,10 @@ class MainActivity : AppCompatActivity() {
         val target = intent?.getStringExtra("auto_open")?.trim() ?: return
         if (target.isEmpty()) return
         val exts = ExtensionHost.listInstalled(this)
-        val match = exts.flatMap { it.sources }
-            .firstOrNull { it.name.contains(target, ignoreCase = true) }
+        val allSources = exts.flatMap { it.sources }
+        val match = allSources.firstOrNull {
+            it.name.contains(target, ignoreCase = true) && it.lang.equals("en", ignoreCase = true)
+        } ?: allSources.firstOrNull { it.name.contains(target, ignoreCase = true) }
         if (match != null) {
             val openFirst = intent.getBooleanExtra("auto_open_first", false)
             startActivity(Intent(this, BrowseActivity::class.java).apply {

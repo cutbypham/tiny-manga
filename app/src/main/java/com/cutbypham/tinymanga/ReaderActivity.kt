@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -41,6 +42,7 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnModeToggle: Button
     private lateinit var btnPrevChapter: Button
     private lateinit var btnNextChapter: Button
+    private lateinit var seekPage: SeekBar
     private lateinit var tvReaderMessage: TextView
 
     private val decodeExecutor = Executors.newFixedThreadPool(2)
@@ -72,7 +74,25 @@ class ReaderActivity : AppCompatActivity() {
         btnModeToggle = findViewById(R.id.btnModeToggle)
         btnPrevChapter = findViewById(R.id.btnPrevChapter)
         btnNextChapter = findViewById(R.id.btnNextChapter)
+        seekPage = findViewById(R.id.seekPage)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
+
+        seekPage.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val total = source?.pageCount ?: return
+                    if (total > 0) {
+                        currentPage = progress.coerceIn(0, total - 1)
+                        rvPages.scrollToPosition(currentPage)
+                        tvPageIndicator.text = "${currentPage + 1} / $total"
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                persistProgress()
+            }
+        })
 
         findViewById<Button>(R.id.btnReaderBack).setOnClickListener { finish() }
 
@@ -314,6 +334,8 @@ class ReaderActivity : AppCompatActivity() {
     private fun updateHud() {
         val total = source?.pageCount ?: 0
         tvPageIndicator.text = if (total > 0) "${currentPage + 1} / $total" else "0 / 0"
+        seekPage.max = (total - 1).coerceAtLeast(0)
+        seekPage.progress = currentPage.coerceIn(0, seekPage.max)
     }
 
     private fun persistProgress() {

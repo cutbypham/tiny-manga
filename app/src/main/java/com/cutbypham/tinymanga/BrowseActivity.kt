@@ -30,6 +30,7 @@ class BrowseActivity : AppCompatActivity() {
     private var source: CatalogueSource? = null
     private var sourceId: Long = -1L
     private var currentQuery: String = ""
+    private var useLatest: Boolean = false
     private var currentPage: Int = 1
     private var hasNextPage: Boolean = false
     private val mangas = mutableListOf<SManga>()
@@ -74,6 +75,15 @@ class BrowseActivity : AppCompatActivity() {
         rv.layoutManager = GridLayoutManager(this, 3)
         rv.adapter = adapter
 
+        val btnFeed = findViewById<Button>(R.id.btnBrowseFeed)
+        btnFeed.visibility = if (source?.supportsLatest == true) View.VISIBLE else View.GONE
+        btnFeed.setOnClickListener {
+            useLatest = !useLatest
+            currentQuery = ""
+            etSearch.setText("")
+            btnFeed.text = if (useLatest) "Latest" else "Popular"
+            loadPage(1, append = false)
+        }
         findViewById<Button>(R.id.btnBrowseBack).setOnClickListener { finish() }
         findViewById<Button>(R.id.btnBrowseWeb).setOnClickListener {
             val baseUrl = httpSrc?.baseUrl
@@ -107,16 +117,20 @@ class BrowseActivity : AppCompatActivity() {
 
     private fun loadPage(page: Int, append: Boolean) {
         val src = source ?: return
-        tvStatus.text = if (currentQuery.isBlank()) "Loading popular (p.$page)..." else "Searching \"$currentQuery\" (p.$page)..."
+        tvStatus.text = when {
+            currentQuery.isNotBlank() -> "Searching \"$currentQuery\" (p.$page)..."
+            useLatest -> "Loading latest (p.$page)..."
+            else -> "Loading popular (p.$page)..."
+        }
         btnLoadMore.visibility = View.GONE
 
         executor.execute {
             val result = runCatching {
                 kotlinx.coroutines.runBlocking {
-                    if (currentQuery.isBlank()) {
-                        src.getPopularManga(page)
-                    } else {
-                        src.getSearchManga(page, currentQuery, src.getFilterList())
+                    when {
+                        currentQuery.isNotBlank() -> src.getSearchManga(page, currentQuery, src.getFilterList())
+                        useLatest -> src.getLatestUpdates(page)
+                        else -> src.getPopularManga(page)
                     }
                 }
             }

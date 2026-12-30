@@ -37,6 +37,18 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnBrowseFeed"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:background="#FF18181B"
+            android:paddingHorizontal="10dp"
+            android:text="Popular"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="11sp" />
+
+        <Button
             android:id="@+id/btnBrowseWeb"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
@@ -45,7 +57,7 @@
             android:text="WebView"
             android:textAllCaps="false"
             android:textColor="#FFF4F4F5"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout

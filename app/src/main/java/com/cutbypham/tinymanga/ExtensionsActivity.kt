@@ -37,15 +37,17 @@ class ExtensionsActivity : AppCompatActivity() {
                 Toast.makeText(this, ext.status, Toast.LENGTH_LONG).show()
                 return@ExtAdapter
             }
-            if (ext.sources.size == 1) {
-                val s = ext.sources.first()
+            val enSources = ext.sources.filter { it.lang.equals("en", ignoreCase = true) }
+            val candidates = if (enSources.isNotEmpty()) enSources else ext.sources
+            if (candidates.size == 1) {
+                val s = candidates.first()
                 openSource(s.id, s.name)
             } else {
-                val names = ext.sources.map { "${it.name} (${it.lang.uppercase()})" }.toTypedArray()
+                val names = candidates.map { "${it.name} (${it.lang.uppercase()})" }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle(ext.name)
                     .setItems(names) { _, idx ->
-                        val s = ext.sources[idx]
+                        val s = candidates[idx]
                         openSource(s.id, s.name)
                     }
                     .show()

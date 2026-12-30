@@ -60,24 +60,60 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvDetailDesc"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:ellipsize="end"
-        android:maxLines="4"
-        android:textColor="#FF9A9AA0"
-        android:textSize="13sp"
-        android:visibility="gone" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-    <TextView
-        android:id="@+id/tvDetailStatus"
+        <ImageView
+            android:id="@+id/ivDetailCover"
+            android:layout_width="64dp"
+            android:layout_height="92dp"
+            android:layout_marginEnd="12dp"
+            android:background="#FF18181B"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvDetailDesc"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="5"
+            android:textColor="#FF9A9AA0"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:textColor="#FF9A9AA0"
-        android:textSize="12sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvDetailStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#FF9A9AA0"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnChapterSort"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="#FF18181B"
+            android:paddingHorizontal="10dp"
+            android:text="Newest"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="11sp" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvChapters"
