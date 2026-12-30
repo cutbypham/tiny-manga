@@ -120,7 +120,11 @@ object ExtensionHost {
             if (outcome.isSuccess) {
                 loaded.addAll(outcome.getOrDefault(emptyList()))
             } else {
-                val err = outcome.exceptionOrNull()
+                var err: Throwable? = outcome.exceptionOrNull()
+                if (err is java.lang.reflect.InvocationTargetException && err.targetException != null) {
+                    err = err.targetException
+                }
+                android.util.Log.e("TinyMangaExt", "Failed loading $className from $apkPath", err)
                 val detail = "${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                 return Triple(loaded, "API mismatch ($detail)", detail)
             }

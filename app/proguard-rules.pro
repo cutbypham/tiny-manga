@@ -1,6 +1,8 @@
 # R8 keep rules for tiny-manga + user-installed extension APKs.
 # Extensions loaded dynamically via PathClassLoader depend on these
-# host contracts and shared runtime libraries remaining intact.
+# host contracts and shared runtime libraries remaining intact with
+# unobfuscated names.
+-dontobfuscate
 
 -keep class eu.kanade.tachiyomi.** { *; }
 -keep interface eu.kanade.tachiyomi.** { *; }
@@ -8,9 +10,12 @@
 -keep interface uy.kohesive.injekt.** { *; }
 -keep class androidx.preference.** { *; }
 
+-keep class kotlin.** { *; }
+-dontwarn kotlin.**
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 -dontwarn okhttp3.**
+-keep class okio.** { *; }
 -dontwarn okio.**
 
 -keep class org.jsoup.** { *; }
