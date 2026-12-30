@@ -113,6 +113,12 @@ class ReaderActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_reader)
 
@@ -378,7 +384,6 @@ class ReaderActivity : AppCompatActivity() {
                 if (intent.getBooleanExtra("auto_show_hud", false)) {
                     intent.removeExtra("auto_show_hud")
                     hudOverlay.visibility = View.VISIBLE
-                    applyImmersiveMode(hideBars = false)
                 }
                 updateHud()
             }
@@ -583,7 +588,6 @@ class ReaderActivity : AppCompatActivity() {
     private fun toggleHud() {
         val show = hudOverlay.visibility != View.VISIBLE
         hudOverlay.visibility = if (show) View.VISIBLE else View.GONE
-        applyImmersiveMode(hideBars = !show)
         updateHud()
     }
 
