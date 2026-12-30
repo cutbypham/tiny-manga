@@ -80,3 +80,8 @@ data class MangasPage(
     val mangas: List<SManga>,
     val hasNextPage: Boolean
 )
+
+data class SMangaUpdate(
+    val manga: SManga? = null,
+    val chapters: List<SChapter>? = null
+)

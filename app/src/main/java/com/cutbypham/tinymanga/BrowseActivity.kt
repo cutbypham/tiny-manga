@@ -61,6 +61,7 @@ class BrowseActivity : AppCompatActivity() {
             client = sourceClient,
             headers = sourceHeaders
         ) { manga ->
+            ExtensionHost.pendingManga = manga
             startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                 putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_URL, manga.url)
@@ -138,6 +139,7 @@ class BrowseActivity : AppCompatActivity() {
                 if (!append && intent.getBooleanExtra("auto_open_first", false) && mp.mangas.isNotEmpty()) {
                     intent.removeExtra("auto_open_first")
                     val first = mp.mangas.first()
+                    ExtensionHost.pendingManga = first
                     startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                         putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
                         putExtra(MangaDetailActivity.EXTRA_MANGA_URL, first.url)

@@ -15,6 +15,10 @@
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 -dontwarn okhttp3.**
+-keep class com.squareup.zstd.** { *; }
+-dontwarn com.squareup.zstd.**
+-keep class org.brotli.** { *; }
+-dontwarn org.brotli.**
 -keep class okio.** { *; }
 -dontwarn okio.**
 

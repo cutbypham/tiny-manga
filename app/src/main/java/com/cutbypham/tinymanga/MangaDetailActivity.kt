@@ -57,18 +57,19 @@ class MangaDetailActivity : AppCompatActivity() {
 
         val source = ExtensionHost.getSource(sourceId, this)
         val mangaMemoRaw = intent.getStringExtra(EXTRA_MANGA_MEMO)
-        val manga = SManga.create().apply {
-            url = mangaUrl
-            title = mangaTitle
-            description = initialDesc.ifBlank { null }
-            thumbnail_url = thumbUrl
-            if (!mangaMemoRaw.isNullOrBlank()) {
-                memo = runCatching {
-                    kotlinx.serialization.json.Json.parseToJsonElement(mangaMemoRaw)
-                        as? kotlinx.serialization.json.JsonObject
-                }.getOrNull()
+        val manga = ExtensionHost.pendingManga?.takeIf { it.url == mangaUrl }
+            ?: SManga.create().apply {
+                url = mangaUrl
+                title = mangaTitle
+                description = initialDesc.ifBlank { null }
+                thumbnail_url = thumbUrl
+                if (!mangaMemoRaw.isNullOrBlank()) {
+                    memo = runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(mangaMemoRaw)
+                            as? kotlinx.serialization.json.JsonObject
+                    }.getOrNull()
+                }
             }
-        }
 
         fun updateFavButton() {
             btnFav.text = if (LibraryStore.isFavorite(this, seriesId)) "Saved" else "Save"
@@ -169,18 +170,43 @@ class MangaDetailActivity : AppCompatActivity() {
 
         tvStatus.text = "Loading chapters..."
         executor.execute {
-            val chaptersRes = runCatching {
-                kotlinx.coroutines.runBlocking { source.getChapterList(manga) }
+            val chaptersRes: Result<Pair<SManga?, List<SChapter>>> = runCatching {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(25_000L) {
+                        val updateMethod = source.javaClass.methods.firstOrNull {
+                            it.name == "getMangaUpdate" && it.parameterTypes.size == 5
+                        }
+                        if (updateMethod != null) {
+                            val raw = kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
+                                updateMethod.invoke(source, manga, emptyList<SChapter>(), true, true, cont)
+                            }
+                            android.util.Log.e("TinyMangaNet", "getMangaUpdate returned: ${raw?.javaClass?.name} -> $raw")
+                            extractUpdateResult(raw)
+                        } else {
+                            val list = source.getChapterList(manga)
+                            null to list
+                        }
+                    }
+                }
             }
             if (chaptersRes.isFailure) {
                 android.util.Log.e("TinyMangaBrowse", "Chapters failed for $mangaTitle (url=${manga.url})", chaptersRes.exceptionOrNull())
             }
             runOnUiThread {
-                val chapters = chaptersRes.getOrNull()
-                if (chapters == null) {
+                val pair = chaptersRes.getOrNull()
+                if (pair == null) {
                     val err = chaptersRes.exceptionOrNull()
                     tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                     return@runOnUiThread
+                }
+                val details = pair.first
+                val chapters = pair.second
+                if (details?.description?.isNotBlank() == true) {
+                    tvDesc.text = details.description
+                    tvDesc.visibility = View.VISIBLE
+                }
+                if (details?.thumbnail_url?.isNotBlank() == true) {
+                    thumbUrl = details.thumbnail_url
                 }
                 loadedChapters = chapters
                 tvStatus.text = "${chapters.size} chapter(s) · long-press to download offline"
@@ -190,6 +216,8 @@ class MangaDetailActivity : AppCompatActivity() {
                     intent.removeExtra("auto_open_first")
                     val ch = chapters.last()
                     val idx = chapters.lastIndex
+                    ExtensionHost.pendingChapter = ch
+                    ExtensionHost.pendingChapters = chapters
                     val urls = ArrayList(chapters.map { it.url })
                     val names = ArrayList(chapters.map { it.name })
                     val memos = ArrayList(chapters.map { it.memo?.toString() ?: "" })
@@ -206,21 +234,20 @@ class MangaDetailActivity : AppCompatActivity() {
                     })
                 }
             }
-            val details = runCatching {
-                kotlinx.coroutines.runBlocking { source.getMangaDetails(manga) }
-            }.getOrNull()
-            if (details != null) {
-                runOnUiThread {
-                    if (details.description?.isNotBlank() == true) {
-                        tvDesc.text = details.description
-                        tvDesc.visibility = View.VISIBLE
-                    }
-                    if (details.thumbnail_url?.isNotBlank() == true) {
-                        thumbUrl = details.thumbnail_url
-                    }
-                }
-            }
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractUpdateResult(raw: Any?): Pair<SManga?, List<SChapter>> {
+        if (raw == null) return null to emptyList()
+        if (raw is Pair<*, *>) {
+            return (raw.first as? SManga) to ((raw.second as? List<SChapter>) ?: emptyList())
+        }
+        val m = runCatching { raw.javaClass.getMethod("getManga").invoke(raw) as? SManga }.getOrNull()
+        val c = runCatching { raw.javaClass.getMethod("getChapters").invoke(raw) as? List<SChapter> }.getOrNull()
+            ?: runCatching { raw.javaClass.getMethod("getChapterList").invoke(raw) as? List<SChapter> }.getOrNull()
+            ?: emptyList()
+        return m to c
     }
 
     override fun onDestroy() {

@@ -25,9 +25,17 @@ class NetworkHelper(val context: Context? = null) {
             .addInterceptor(UncaughtExceptionInterceptor())
             .addInterceptor(UserAgentInterceptor(defaultUserAgentProvider))
             .addInterceptor(CloudflareInterceptor())
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(2, TimeUnit.MINUTES)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val resp = chain.proceed(req)
+                if (!resp.isSuccessful) {
+                    android.util.Log.e("TinyMangaNet", "${resp.code} ${req.method} ${req.url}")
+                }
+                resp
+            }
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 

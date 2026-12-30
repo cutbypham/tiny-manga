@@ -34,6 +34,10 @@ object ExtensionHost {
 
     private val sourceCache = mutableMapOf<Long, Source>()
 
+    var pendingManga: eu.kanade.tachiyomi.source.model.SManga? = null
+    var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
+    var pendingChapters: List<eu.kanade.tachiyomi.source.model.SChapter> = emptyList()
+
     fun getSource(id: Long, context: Context? = null): Source? {
         sourceCache[id]?.let { return it }
         if (context != null) {
