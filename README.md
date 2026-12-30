@@ -34,8 +34,22 @@ Keyed by series title/ID (not tied to a single site URL) so progress survives de
 }
 ```
 
+## Build
+Requires JDK 17, Gradle 8.10+, and Android SDK 35.
+
+```bash
+gradle assembleRelease
+```
+
 ## Status
-Spec locked in — Android project scaffold coming next.
+Phase 1 scaffold builds cleanly (**~0.67 MB** R8-shrunk release APK):
+- Pure-black OLED main screen + reader (`RecyclerView`, zero Compose)
+- CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folder reading
+- Natural page sorting + bounded `RGB_565` bitmap decoder (protects against OOM on tall webtoon strips)
+- Vertical webtoon scroll + paged RTL / LTR modes
+- Syncthing-friendly `progress.json` store (atomic writes, last-write-wins merge by `updatedAt`)
+
+Next up: Phase 3 user-installed Tachiyomi/Mihon extension APK host (zero built-in sources, zero default repo URLs).
 
 ## License
 MIT
