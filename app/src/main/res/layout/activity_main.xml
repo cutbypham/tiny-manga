@@ -5,10 +5,10 @@
     android:background="#FF000000"
     android:orientation="vertical">
 
-    <!-- Minimal top app bar: Library keeps only Search + Update -->
+    <!-- Ink / Swiss Mono top app bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="54dp"
+        android:layout_height="48dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp">
@@ -19,95 +19,109 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.18"
             android:maxLines="1"
-            android:text="Library"
-            android:textColor="#FFE3E2E6"
-            android:textSize="22sp" />
+            android:text="LIBRARY"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/btnHeaderSearch"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_icon_btn"
             android:contentDescription="Search"
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_search"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFFAFAFA" />
 
         <ImageButton
             android:id="@+id/btnHeaderAdd"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_icon_btn"
             android:contentDescription="Add repo"
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_add"
-            android:tint="#FFE3E2E6"
+            android:tint="#FFFAFAFA"
             android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btnHeaderWeb"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_icon_btn"
             android:contentDescription="WebView"
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_web"
-            android:tint="#FFE3E2E6"
+            android:tint="#FFFAFAFA"
             android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btnHeaderAction"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_icon_btn"
             android:contentDescription="Update library"
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFFAFAFA" />
 
         <ImageButton
             android:id="@+id/btnHeaderMore"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_icon_btn"
             android:contentDescription="More options"
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_more_vert"
-            android:tint="#FFE3E2E6"
+            android:tint="#FFFAFAFA"
             android:visibility="gone" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#FF1C1C1F" />
 
     <EditText
         android:id="@+id/etMainSearch"
         android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:layout_marginHorizontal="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_height="40dp"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="4dp"
         android:background="@drawable/bg_input"
-        android:hint="Search library &amp; extensions..."
+        android:fontFamily="monospace"
+        android:hint="SEARCH..."
         android:imeOptions="actionSearch"
         android:inputType="text"
-        android:paddingHorizontal="14dp"
+        android:paddingHorizontal="12dp"
         android:singleLine="true"
-        android:textColor="#FFE3E2E6"
-        android:textColorHint="#FF71717A"
-        android:textSize="13.5sp"
+        android:textColor="#FFFAFAFA"
+        android:textColorHint="#FF52525B"
+        android:textSize="12.5sp"
         android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvUpdateBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:letterSpacing="0.08"
         android:paddingHorizontal="16dp"
-        android:paddingBottom="6dp"
-        android:textColor="#FFADC6FF"
-        android:textSize="12sp"
+        android:paddingVertical="6dp"
+        android:textAllCaps="true"
+        android:textColor="#FFFF3B30"
+        android:textSize="10.5sp"
         android:visibility="gone" />
 
     <!-- Content -->
@@ -115,7 +129,8 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:paddingHorizontal="6dp">
+        android:paddingHorizontal="5dp"
+        android:paddingTop="4dp">
 
         <LinearLayout
             android:id="@+id/panelLibrary"
@@ -135,12 +150,15 @@
                 android:id="@+id/tvLibExtHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.12"
                 android:paddingHorizontal="10dp"
                 android:paddingTop="8dp"
                 android:paddingBottom="4dp"
-                android:text="From Extensions"
-                android:textColor="#FFADC6FF"
-                android:textSize="12sp"
+                android:text="FROM EXTENSIONS"
+                android:textAllCaps="true"
+                android:textColor="#FFFF3B30"
+                android:textSize="10.5sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
@@ -183,46 +201,56 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:paddingHorizontal="12dp"
-                android:paddingTop="6dp"
+                android:paddingTop="10dp"
                 android:paddingBottom="24dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
-                    android:text="Local reading"
-                    android:textColor="#FFADC6FF"
-                    android:textSize="12sp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.14"
+                    android:text="LOCAL READING"
+                    android:textColor="#FFFF3B30"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnOpenCbz"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:background="@drawable/bg_btn_primary"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_btn_accent"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
                     android:text="@string/open_cbz"
-                    android:textAllCaps="false"
-                    android:textColor="#FF002F65"
+                    android:textAllCaps="true"
+                    android:textColor="#FF000000"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnOpenFolder"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="10dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
                     android:background="@drawable/bg_btn"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.06"
                     android:text="@string/open_folder"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:layout_marginBottom="4dp"
-                    android:text="Library updates"
-                    android:textColor="#FFADC6FF"
-                    android:textSize="12sp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.14"
+                    android:text="LIBRARY UPDATES"
+                    android:textColor="#FFFF3B30"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -230,27 +258,32 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
+                    android:fontFamily="monospace"
                     android:text="Checks for new chapters every 24 hours"
                     android:textColor="#FF71717A"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <Button
                     android:id="@+id/btnToggleAutoUpdate"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_btn"
-                    android:text="Auto-update library (24h): ON"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:fontFamily="monospace"
+                    android:text="AUTO-UPDATE (24H): ON"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:layout_marginBottom="4dp"
-                    android:text="Sync and backup"
-                    android:textColor="#FFADC6FF"
-                    android:textSize="12sp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.14"
+                    android:text="SYNC &amp; BACKUP"
+                    android:textColor="#FFFF3B30"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -258,47 +291,56 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
+                    android:fontFamily="monospace"
                     android:text="@string/sync_status_local"
                     android:textColor="#FF71717A"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <Button
                     android:id="@+id/btnPickSync"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_btn"
-                    android:text="Sync progress.json (Syncthing)"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:fontFamily="monospace"
+                    android:text="SYNC PROGRESS.JSON"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <Button
                     android:id="@+id/btnPickLibrarySync"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="10dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
                     android:background="@drawable/bg_btn"
-                    android:text="Sync library.json (Syncthing)"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:fontFamily="monospace"
+                    android:text="SYNC LIBRARY.JSON"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <Button
                     android:id="@+id/btnImportBackup"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="10dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
                     android:background="@drawable/bg_btn"
-                    android:text="Import Komikku / Mihon Backup (.tachibk)"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:fontFamily="monospace"
+                    android:text="IMPORT BACKUP (.TACHIBK)"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:layout_marginBottom="4dp"
-                    android:text="Storage"
-                    android:textColor="#FFADC6FF"
-                    android:textSize="12sp"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.14"
+                    android:text="STORAGE"
+                    android:textColor="#FFFF3B30"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -306,27 +348,31 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
+                    android:fontFamily="monospace"
                     android:text="Image &amp; page cache: 0 MB"
                     android:textColor="#FF71717A"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <Button
                     android:id="@+id/btnClearCache"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_btn"
-                    android:text="Clear image cache"
-                    android:textAllCaps="false"
-                    android:textColor="#FFE3E2E6" />
+                    android:fontFamily="monospace"
+                    android:text="CLEAR IMAGE CACHE"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
+                    android:fontFamily="monospace"
                     android:gravity="center"
-                    android:text="tiny-manga v0.12.0 · zero built-in sources"
-                    android:textColor="#FF52525B"
-                    android:textSize="11.5sp" />
+                    android:text="TINY-MANGA V0.13.0 · INK / SWISS MONO"
+                    android:textColor="#FF3F3F46"
+                    android:textSize="10sp" />
             </LinearLayout>
         </ScrollView>
 
@@ -335,124 +381,130 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:fontFamily="monospace"
             android:gravity="center"
             android:lineSpacingExtra="5dp"
             android:padding="28dp"
             android:textColor="#FF71717A"
-            android:textSize="14sp" />
+            android:textSize="12.5sp" />
     </FrameLayout>
 
-    <!-- Subtle top hairline -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#FF18181D" />
+        android:background="#FF1C1C1F" />
 
-    <!-- Icon-only bottom navigation bar (no text labels) -->
+    <!-- Ink / Swiss Mono icon-only bottom bar with 4dp vermilion dot -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="52dp"
         android:background="#FF000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="6dp">
 
-        <FrameLayout
+        <LinearLayout
             android:id="@+id/tabLibrary"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Library">
+            android:contentDescription="Library"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <FrameLayout
-                android:id="@+id/pillLibrary"
-                android:layout_width="56dp"
-                android:layout_height="32dp"
-                android:layout_gravity="center"
-                android:background="@drawable/bg_nav_pill">
+            <ImageView
+                android:id="@+id/ivTabLibrary"
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:src="@drawable/ic_library"
+                android:tint="#FFFAFAFA" />
 
-                <ImageView
-                    android:id="@+id/ivTabLibrary"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_library"
-                    android:tint="#FFFFFFFF" />
-            </FrameLayout>
-        </FrameLayout>
+            <View
+                android:id="@+id/dotLibrary"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_nav_dot" />
+        </LinearLayout>
 
-        <FrameLayout
+        <LinearLayout
             android:id="@+id/tabHistory"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="History">
+            android:contentDescription="History"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <FrameLayout
-                android:id="@+id/pillHistory"
-                android:layout_width="56dp"
-                android:layout_height="32dp"
-                android:layout_gravity="center">
+            <ImageView
+                android:id="@+id/ivTabHistory"
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:src="@drawable/ic_history"
+                android:tint="#FF52525B" />
 
-                <ImageView
-                    android:id="@+id/ivTabHistory"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_history"
-                    android:tint="#FFA1A1AA" />
-            </FrameLayout>
-        </FrameLayout>
+            <View
+                android:id="@+id/dotHistory"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_nav_dot"
+                android:visibility="invisible" />
+        </LinearLayout>
 
-        <FrameLayout
+        <LinearLayout
             android:id="@+id/tabBrowse"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Browse">
+            android:contentDescription="Browse"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <FrameLayout
-                android:id="@+id/pillBrowse"
-                android:layout_width="56dp"
-                android:layout_height="32dp"
-                android:layout_gravity="center">
+            <ImageView
+                android:id="@+id/ivTabBrowse"
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:src="@drawable/ic_browse"
+                android:tint="#FF52525B" />
 
-                <ImageView
-                    android:id="@+id/ivTabBrowse"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_browse"
-                    android:tint="#FFA1A1AA" />
-            </FrameLayout>
-        </FrameLayout>
+            <View
+                android:id="@+id/dotBrowse"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_nav_dot"
+                android:visibility="invisible" />
+        </LinearLayout>
 
-        <FrameLayout
+        <LinearLayout
             android:id="@+id/tabMore"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="More">
+            android:contentDescription="More"
+            android:gravity="center"
+            android:orientation="vertical">
 
-            <FrameLayout
-                android:id="@+id/pillMore"
-                android:layout_width="56dp"
-                android:layout_height="32dp"
-                android:layout_gravity="center">
+            <ImageView
+                android:id="@+id/ivTabMore"
+                android:layout_width="21dp"
+                android:layout_height="21dp"
+                android:src="@drawable/ic_more_horiz"
+                android:tint="#FF52525B" />
 
-                <ImageView
-                    android:id="@+id/ivTabMore"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_more_horiz"
-                    android:tint="#FFA1A1AA" />
-            </FrameLayout>
-        </FrameLayout>
+            <View
+                android:id="@+id/dotMore"
+                android:layout_width="4dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_nav_dot"
+                android:visibility="invisible" />
+        </LinearLayout>
     </LinearLayout>
 
 </LinearLayout>

@@ -10,10 +10,10 @@
 
     <ImageView
         android:id="@+id/ivExtIcon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
         android:layout_marginEnd="12dp"
-        android:background="#FF1C1C22"
+        android:background="#FF141417"
         android:clipToOutline="true"
         android:scaleType="centerCrop" />
 
@@ -29,8 +29,8 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#FFE3E2E6"
-            android:textSize="14.5sp"
+            android:textColor="#FFFAFAFA"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,9 +39,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:ellipsize="end"
+            android:fontFamily="monospace"
             android:maxLines="2"
-            android:textColor="#FFA1A1AA"
-            android:textSize="11.5sp" />
+            android:textColor="#FF71717A"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <ImageButton
@@ -54,7 +55,7 @@
         android:padding="7dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_settings"
-        android:tint="#FFADC6FF"
+        android:tint="#FFFAFAFA"
         android:visibility="gone" />
 
     <ImageButton
@@ -67,20 +68,22 @@
         android:padding="7dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_trash"
+        android:tint="#FFFF3B30"
         android:visibility="gone" />
 
     <Button
         android:id="@+id/btnExtInstall"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
+        android:layout_height="30dp"
         android:layout_marginStart="6dp"
         android:background="@drawable/bg_btn_primary"
+        android:fontFamily="monospace"
         android:minWidth="0dp"
-        android:paddingHorizontal="12dp"
-        android:text="Install"
-        android:textAllCaps="false"
-        android:textColor="#FF002F65"
-        android:textSize="11sp"
+        android:paddingHorizontal="10dp"
+        android:text="INSTALL"
+        android:textAllCaps="true"
+        android:textColor="#FF000000"
+        android:textSize="10.5sp"
         android:textStyle="bold"
         android:visibility="gone" />
 

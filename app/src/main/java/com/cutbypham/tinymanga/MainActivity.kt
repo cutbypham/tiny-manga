@@ -80,10 +80,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelMore: ScrollView
     private lateinit var tvEmptyState: TextView
 
-    private lateinit var pillLibrary: FrameLayout
-    private lateinit var pillHistory: FrameLayout
-    private lateinit var pillBrowse: FrameLayout
-    private lateinit var pillMore: FrameLayout
+    private lateinit var dotLibrary: View
+    private lateinit var dotHistory: View
+    private lateinit var dotBrowse: View
+    private lateinit var dotMore: View
     private lateinit var ivTabLibrary: ImageView
     private lateinit var ivTabHistory: ImageView
     private lateinit var ivTabBrowse: ImageView
@@ -206,10 +206,10 @@ class MainActivity : AppCompatActivity() {
         panelMore = findViewById(R.id.panelMore)
         tvEmptyState = findViewById(R.id.tvEmptyState)
 
-        pillLibrary = findViewById(R.id.pillLibrary)
-        pillHistory = findViewById(R.id.pillHistory)
-        pillBrowse = findViewById(R.id.pillBrowse)
-        pillMore = findViewById(R.id.pillMore)
+        dotLibrary = findViewById(R.id.dotLibrary)
+        dotHistory = findViewById(R.id.dotHistory)
+        dotBrowse = findViewById(R.id.dotBrowse)
+        dotMore = findViewById(R.id.dotMore)
         ivTabLibrary = findViewById(R.id.ivTabLibrary)
         ivTabHistory = findViewById(R.id.ivTabHistory)
         ivTabBrowse = findViewById(R.id.ivTabBrowse)
@@ -365,10 +365,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<FrameLayout>(R.id.tabLibrary).setOnClickListener { switchTab(Tab.LIBRARY) }
-        findViewById<FrameLayout>(R.id.tabHistory).setOnClickListener { switchTab(Tab.HISTORY) }
-        findViewById<FrameLayout>(R.id.tabBrowse).setOnClickListener { switchTab(Tab.BROWSE) }
-        findViewById<FrameLayout>(R.id.tabMore).setOnClickListener { switchTab(Tab.MORE) }
+        findViewById<LinearLayout>(R.id.tabLibrary).setOnClickListener { switchTab(Tab.LIBRARY) }
+        findViewById<LinearLayout>(R.id.tabHistory).setOnClickListener { switchTab(Tab.HISTORY) }
+        findViewById<LinearLayout>(R.id.tabBrowse).setOnClickListener { switchTab(Tab.BROWSE) }
+        findViewById<LinearLayout>(R.id.tabMore).setOnClickListener { switchTab(Tab.MORE) }
 
         BackgroundPreloader.start(this)
         maybeAutoUpdateLibrary()
@@ -993,19 +993,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshUi() {
-        val dimColor = 0xFFA1A1AA.toInt()
-        val activeIcon = 0xFFFFFFFF.toInt()
+        val dimColor = 0xFF52525B.toInt()
+        val activeIcon = 0xFFFAFAFA.toInt()
 
-        fun styleTab(tab: Tab, pill: FrameLayout, iv: ImageView) {
+        fun styleTab(tab: Tab, dot: View, iv: ImageView) {
             val active = currentTab == tab
-            pill.setBackgroundResource(if (active) R.drawable.bg_nav_pill else android.R.color.transparent)
+            dot.visibility = if (active) View.VISIBLE else View.INVISIBLE
             iv.setColorFilter(if (active) activeIcon else dimColor)
         }
 
-        styleTab(Tab.LIBRARY, pillLibrary, ivTabLibrary)
-        styleTab(Tab.HISTORY, pillHistory, ivTabHistory)
-        styleTab(Tab.BROWSE, pillBrowse, ivTabBrowse)
-        styleTab(Tab.MORE, pillMore, ivTabMore)
+        styleTab(Tab.LIBRARY, dotLibrary, ivTabLibrary)
+        styleTab(Tab.HISTORY, dotHistory, ivTabHistory)
+        styleTab(Tab.BROWSE, dotBrowse, ivTabBrowse)
+        styleTab(Tab.MORE, dotMore, ivTabMore)
 
         val pUri = ProgressStore.getSyncUri(this)
         val lUri = LibraryStore.getSyncUri(this)
@@ -1193,7 +1193,7 @@ class MainActivity : AppCompatActivity() {
             val (item, indices) = items[position]
             holder.title.text = FuzzyMatcher.highlight(item.title, indices)
             holder.unread.visibility = if (item.unreadCount > 0) View.VISIBLE else View.GONE
-            holder.unread.text = "${item.unreadCount}"
+            holder.unread.text = "%02d".format(item.unreadCount)
             holder.playBtn.visibility = View.VISIBLE
             holder.playBtn.setOnClickListener { onPlayClick(item) }
 

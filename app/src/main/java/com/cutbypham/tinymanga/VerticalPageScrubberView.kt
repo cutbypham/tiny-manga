@@ -33,24 +33,24 @@ class VerticalPageScrubberView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x38FFFFFF
-        strokeWidth = 4f * density
+        color = 0x2EFFFFFF
+        strokeWidth = 2.5f * density
         strokeCap = Paint.Cap.ROUND
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFADC6FF.toInt()
-        strokeWidth = 4f * density
+        color = 0xFFFF3B30.toInt()
+        strokeWidth = 2.5f * density
         strokeCap = Paint.Cap.ROUND
     }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x99ADC6FF.toInt()
+        color = 0x66FAFAFA
     }
 
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFADC6FF.toInt()
-        strokeWidth = 4f * density
+        color = 0xFFFF3B30.toInt()
+        strokeWidth = 3f * density
         strokeCap = Paint.Cap.ROUND
     }
 

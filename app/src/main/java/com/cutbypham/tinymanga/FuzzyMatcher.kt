@@ -67,8 +67,8 @@ object FuzzyMatcher {
     fun highlight(
         text: String,
         indices: IntArray,
-        fgColor: Int = 0xFFADC6FF.toInt(),
-        bgColor: Int = 0x33ADC6FF
+        fgColor: Int = 0xFFFF3B30.toInt(),
+        bgColor: Int = 0x26FF3B30
     ): CharSequence {
         if (indices.isEmpty() || text.isEmpty()) return text
         val span = SpannableString(text)

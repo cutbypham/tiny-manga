@@ -193,7 +193,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
         val unreadNow = loadedChapters.count { !isChapterRead(it) }
         if (loadedChapters.isNotEmpty()) {
-            h.heroMeta.text = "${loadedChapters.size} chapters · $unreadNow unread"
+            h.heroMeta.text = "${loadedChapters.size} CH · %02d UNREAD".format(unreadNow)
             h.heroMeta.visibility = View.VISIBLE
         } else {
             h.heroMeta.visibility = View.GONE
@@ -207,10 +207,10 @@ class MangaDetailActivity : AppCompatActivity() {
         }
 
         val fav = LibraryStore.isFavorite(this, seriesId)
-        val tint = if (fav) 0xFFADC6FF.toInt() else 0xFFA1A1AA.toInt()
+        val tint = if (fav) 0xFFFF3B30.toInt() else 0xFF71717A.toInt()
         h.libIcon.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
         h.libIcon.setColorFilter(tint)
-        h.libLabel.text = if (fav) "In library" else "Add to library"
+        h.libLabel.text = if (fav) "SAVED" else "SAVE"
         h.libLabel.setTextColor(tint)
         h.btnLib.setOnClickListener {
             if (LibraryStore.isFavorite(this, seriesId)) {
@@ -659,17 +659,29 @@ class MangaDetailActivity : AppCompatActivity() {
             val last = isLastRead(item)
             val downloaded = isDownloaded(item)
 
-            chHolder.itemView.alpha = if (read && !last) 0.42f else 1.0f
-            chHolder.title.text = buildString {
+            chHolder.itemView.alpha = if (read && !last) 0.36f else 1.0f
+            val labelText = buildString {
                 if (!read && !last) append("● ")
                 append(item.name)
                 if (downloaded) append("  ↓")
             }
+            if (!read && !last) {
+                val sp = android.text.SpannableString(labelText)
+                sp.setSpan(
+                    android.text.style.ForegroundColorSpan(0xFFFF3B30.toInt()),
+                    0,
+                    1,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                chHolder.title.text = sp
+            } else {
+                chHolder.title.text = labelText
+            }
             chHolder.title.setTextColor(
                 when {
-                    last -> 0xFFADC6FF.toInt()
+                    last -> 0xFFFF3B30.toInt()
                     read -> 0xFF71717A.toInt()
-                    else -> 0xFFE3E2E6.toInt()
+                    else -> 0xFFFAFAFA.toInt()
                 }
             )
             chHolder.title.setTypeface(null, if (!read || last) Typeface.BOLD else Typeface.NORMAL)

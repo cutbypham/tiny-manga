@@ -39,7 +39,7 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFFAFAFA" />
 
         <ImageButton
             android:id="@+id/btnDetailMore"
@@ -50,8 +50,14 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_more_vert"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFFAFAFA" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="8dp"
+        android:background="#FF1C1C1F" />
 
     <!-- Single unified scrolling list: header (cover, actions, scrollable description, resume) + chapters -->
     <androidx.recyclerview.widget.RecyclerView

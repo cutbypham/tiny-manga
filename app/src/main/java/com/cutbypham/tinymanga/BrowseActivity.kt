@@ -238,7 +238,7 @@ class BrowseActivity : AppCompatActivity() {
             val inLib = ProgressStore.normalizeId(item.title) in libraryIds
             holder.title.text = item.title
             holder.unread.visibility = if (inLib) View.VISIBLE else View.GONE
-            holder.unread.text = "In library"
+            holder.unread.text = "SAVED"
             holder.playBtn.visibility = View.GONE
             holder.cover.alpha = if (inLib) 0.6f else 1.0f
             holder.cover.setImageBitmap(null)

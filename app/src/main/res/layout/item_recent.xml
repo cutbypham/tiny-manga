@@ -16,9 +16,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFamily="monospace"
             android:maxLines="1"
-            android:textColor="#FFF4F4F5"
-            android:textSize="14.5sp" />
+            android:textColor="#FFFAFAFA"
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/tvItemMeta"
@@ -26,14 +27,15 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
             android:ellipsize="end"
+            android:fontFamily="monospace"
             android:maxLines="1"
             android:textColor="#FF71717A"
-            android:textSize="11.5sp" />
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#FF141418" />
+        android:background="#FF1C1C1F" />
 
 </LinearLayout>
