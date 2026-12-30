@@ -80,10 +80,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelMore: ScrollView
     private lateinit var tvEmptyState: TextView
 
-    private lateinit var dotLibrary: View
-    private lateinit var dotHistory: View
-    private lateinit var dotBrowse: View
-    private lateinit var dotMore: View
     private lateinit var ivTabLibrary: ImageView
     private lateinit var ivTabHistory: ImageView
     private lateinit var ivTabBrowse: ImageView
@@ -206,10 +202,6 @@ class MainActivity : AppCompatActivity() {
         panelMore = findViewById(R.id.panelMore)
         tvEmptyState = findViewById(R.id.tvEmptyState)
 
-        dotLibrary = findViewById(R.id.dotLibrary)
-        dotHistory = findViewById(R.id.dotHistory)
-        dotBrowse = findViewById(R.id.dotBrowse)
-        dotMore = findViewById(R.id.dotMore)
         ivTabLibrary = findViewById(R.id.ivTabLibrary)
         ivTabHistory = findViewById(R.id.ivTabHistory)
         ivTabBrowse = findViewById(R.id.ivTabBrowse)
@@ -1001,18 +993,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshUi() {
         val dimColor = 0xFF52525B.toInt()
-        val activeIcon = 0xFFFAFAFA.toInt()
+        val activeIcon = 0xFFFFFFFF.toInt()
 
-        fun styleTab(tab: Tab, dot: View, iv: ImageView) {
-            val active = currentTab == tab
-            dot.visibility = if (active) View.VISIBLE else View.INVISIBLE
-            iv.setColorFilter(if (active) activeIcon else dimColor)
+        fun styleTab(tab: Tab, iv: ImageView) {
+            iv.setColorFilter(if (currentTab == tab) activeIcon else dimColor)
         }
 
-        styleTab(Tab.LIBRARY, dotLibrary, ivTabLibrary)
-        styleTab(Tab.HISTORY, dotHistory, ivTabHistory)
-        styleTab(Tab.BROWSE, dotBrowse, ivTabBrowse)
-        styleTab(Tab.MORE, dotMore, ivTabMore)
+        styleTab(Tab.LIBRARY, ivTabLibrary)
+        styleTab(Tab.HISTORY, ivTabHistory)
+        styleTab(Tab.BROWSE, ivTabBrowse)
+        styleTab(Tab.MORE, ivTabMore)
 
         val pUri = ProgressStore.getSyncUri(this)
         val lUri = LibraryStore.getSyncUri(this)

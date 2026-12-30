@@ -394,7 +394,7 @@
         android:layout_height="1dp"
         android:background="#FF1C1C1F" />
 
-    <!-- Ink / Swiss Mono icon-only bottom bar with 4dp vermilion dot -->
+    <!-- Minimal monochrome icon-only bottom bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="52dp"
@@ -419,13 +419,6 @@
                 android:layout_height="21dp"
                 android:src="@drawable/ic_library"
                 android:tint="#FFFAFAFA" />
-
-            <View
-                android:id="@+id/dotLibrary"
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_nav_dot" />
         </LinearLayout>
 
         <LinearLayout
@@ -444,14 +437,6 @@
                 android:layout_height="21dp"
                 android:src="@drawable/ic_history"
                 android:tint="#FF52525B" />
-
-            <View
-                android:id="@+id/dotHistory"
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_nav_dot"
-                android:visibility="invisible" />
         </LinearLayout>
 
         <LinearLayout
@@ -470,14 +455,6 @@
                 android:layout_height="21dp"
                 android:src="@drawable/ic_browse"
                 android:tint="#FF52525B" />
-
-            <View
-                android:id="@+id/dotBrowse"
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_nav_dot"
-                android:visibility="invisible" />
         </LinearLayout>
 
         <LinearLayout
@@ -496,14 +473,6 @@
                 android:layout_height="21dp"
                 android:src="@drawable/ic_more_horiz"
                 android:tint="#FF52525B" />
-
-            <View
-                android:id="@+id/dotMore"
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_nav_dot"
-                android:visibility="invisible" />
         </LinearLayout>
     </LinearLayout>
 
