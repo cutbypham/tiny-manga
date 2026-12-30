@@ -86,6 +86,11 @@ object BackupManager {
             if (force) error("Set Storage Location in More first")
             return@runCatching "Skipped (no storage folder)"
         }
+        if (!force) {
+            if (!isAutoBackupEnabled(context)) return@runCatching "Skipped (disabled)"
+            val elapsed = System.currentTimeMillis() - getLastBackupMs(context)
+            if (elapsed < AUTO_BACKUP_INTERVAL_MS) return@runCatching "Skipped (recent)"
+        }
         val lib = LibraryStore.loadAll(context)
         val hist = ProgressStore.loadAll(context)
         if (!force && lib.isEmpty() && hist.isEmpty()) {

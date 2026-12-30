@@ -44,9 +44,19 @@ class LibraryUpdateJobService : JobService() {
     }
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        val appCtx = applicationContext
+        if (!LibraryUpdater.isAutoUpdateEnabled(appCtx)) {
+            jobFinished(params, false)
+            return false
+        }
+        val elapsed = System.currentTimeMillis() - LibraryUpdater.getLastAutoUpdateMs(appCtx)
+        if (elapsed < LibraryUpdater.AUTO_UPDATE_INTERVAL_MS) {
+            jobFinished(params, false)
+            return false
+        }
         Thread {
             try {
-                val summary = LibraryUpdater.updateAllBlocking(applicationContext)
+                val summary = LibraryUpdater.updateAllBlocking(appCtx)
                 Log.i(
                     "TinyMangaPerf",
                     "AutoUpdate24h done: checked=${summary.checked}, new=${summary.foundNew}, missing=${summary.missingSources}"
