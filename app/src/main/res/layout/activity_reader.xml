@@ -25,65 +25,12 @@
         android:textSize="10.5sp"
         android:visibility="gone" />
 
-    <!-- Komikku-style split HUD: top bar + right vertical scrubber rail + slim 3-icon bottom bar -->
+    <!-- HUD: right vertical scrubber rail + everything else stacked at the bottom for thumb reach -->
     <FrameLayout
         android:id="@+id/hudOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone">
-
-        <!-- Top bar -->
-        <LinearLayout
-            android:id="@+id/hudTopBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:background="#F2000000"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp">
-
-            <ImageButton
-                android:id="@+id/btnReaderBack"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="Back"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_back"
-                android:tint="#FFFAFAFA" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvReaderTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:textColor="#FFFAFAFA"
-                    android:textSize="15.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvReaderChapter"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="monospace"
-                    android:maxLines="1"
-                    android:textColor="#FF71717A"
-                    android:textSize="11sp" />
-            </LinearLayout>
-        </LinearLayout>
 
         <!-- Right-edge vertical scrubber rail -->
         <LinearLayout
@@ -157,59 +104,117 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Slim bottom bar: Vertical | Paged | WebView -->
+        <!-- Bottom stack: title row (back + title) above mode row (Vertical | Paged | Web) -->
         <LinearLayout
-            android:id="@+id/hudBottomBar"
+            android:id="@+id/hudBottomStack"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:background="#F2000000"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="8dp">
+            android:orientation="vertical">
 
-            <Button
-                android:id="@+id/btnModeVertical"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_btn"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.08"
-                android:minWidth="0dp"
-                android:text="VERTICAL"
-                android:textAllCaps="true"
-                android:textColor="#FFFFFFFF"
-                android:textSize="10.5sp"
-                android:textStyle="bold" />
+            <LinearLayout
+                android:id="@+id/hudTopBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp"
+                android:paddingTop="10dp"
+                android:paddingBottom="4dp">
 
-            <Button
-                android:id="@+id/btnModePaged"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_btn"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.08"
-                android:minWidth="0dp"
-                android:text="PAGED"
-                android:textAllCaps="true"
-                android:textColor="#FF71717A"
-                android:textSize="10.5sp" />
+                <ImageButton
+                    android:id="@+id/btnReaderBack"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_icon_btn"
+                    android:contentDescription="Back"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_back"
+                    android:tint="#FFFAFAFA" />
 
-            <ImageButton
-                android:id="@+id/btnHudWeb"
-                android:layout_width="44dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_btn"
-                android:contentDescription="Open in WebView"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_web"
-                android:tint="#FFFAFAFA" />
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvReaderTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#FFFAFAFA"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvReaderChapter"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:maxLines="1"
+                        android:textColor="#FF71717A"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/hudBottomBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="8dp">
+
+                <Button
+                    android:id="@+id/btnModeVertical"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:minWidth="0dp"
+                    android:text="VERTICAL"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnModePaged"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:minWidth="0dp"
+                    android:text="PAGED"
+                    android:textAllCaps="true"
+                    android:textColor="#FF71717A"
+                    android:textSize="10.5sp" />
+
+                <ImageButton
+                    android:id="@+id/btnHudWeb"
+                    android:layout_width="48dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_btn"
+                    android:contentDescription="Open this chapter in browser"
+                    android:padding="10dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_web"
+                    android:tint="#FFFAFAFA" />
+            </LinearLayout>
         </LinearLayout>
     </FrameLayout>
 

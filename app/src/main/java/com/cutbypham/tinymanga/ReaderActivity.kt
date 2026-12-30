@@ -126,21 +126,14 @@ class ReaderActivity : AppCompatActivity() {
 
         rvPages = findViewById(R.id.rvPages)
         hudOverlay = findViewById(R.id.hudOverlay)
-        val hudTopBar = findViewById<LinearLayout>(R.id.hudTopBar)
         val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
         ViewCompat.setOnApplyWindowInsetsListener(hudOverlay) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            hudTopBar.setPadding(
-                hudTopBar.paddingLeft,
-                bars.top + (10 * resources.displayMetrics.density).toInt(),
-                hudTopBar.paddingRight,
-                hudTopBar.paddingBottom
-            )
             hudBottomBar.setPadding(
                 hudBottomBar.paddingLeft,
                 hudBottomBar.paddingTop,
                 hudBottomBar.paddingRight,
-                bars.bottom + (6 * resources.displayMetrics.density).toInt()
+                bars.bottom + (8 * resources.displayMetrics.density).toInt()
             )
             insets
         }
@@ -195,8 +188,19 @@ class ReaderActivity : AppCompatActivity() {
         btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
         findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener {
             val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
-            val targetUrl = currentChapterUrl.takeIf { it.startsWith("http") }
-                ?: httpSrc?.baseUrl?.takeIf { it.isNotBlank() }
+            val chapterRef = currentChapterUrl
+            val targetUrl = when {
+                chapterRef.startsWith("http") -> chapterRef
+                httpSrc != null && chapterRef.isNotBlank() -> runCatching {
+                    httpSrc.getChapterUrl(
+                        eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                            url = chapterRef
+                            name = chapterName
+                        }
+                    )
+                }.getOrNull()?.takeIf { it.startsWith("http") }
+                else -> null
+            } ?: httpSrc?.baseUrl?.takeIf { it.isNotBlank() }
             startActivity(Intent(this, WebViewActivity::class.java).apply {
                 if (!targetUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, targetUrl)
             })
