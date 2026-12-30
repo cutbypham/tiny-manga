@@ -8,10 +8,12 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -24,7 +26,7 @@ class BrowseActivity : AppCompatActivity() {
         const val EXTRA_SOURCE_NAME = "extra_source_name"
     }
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(4)
     private var source: CatalogueSource? = null
     private var sourceId: Long = -1L
     private var currentQuery: String = ""
@@ -35,7 +37,7 @@ class BrowseActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var etSearch: EditText
     private lateinit var btnLoadMore: Button
-    private lateinit var adapter: MangaAdapter
+    private lateinit var adapter: MangaGridAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,8 +52,13 @@ class BrowseActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.etBrowseSearch)
         btnLoadMore = findViewById(R.id.btnBrowseMore)
 
+        val httpSrc = source as? HttpSource
         val rv = findViewById<RecyclerView>(R.id.rvBrowse)
-        adapter = MangaAdapter { manga ->
+        adapter = MangaGridAdapter(
+            executor = executor,
+            client = httpSrc?.client ?: NetworkHelper.client,
+            headers = httpSrc?.headers
+        ) { manga ->
             startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                 putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, sourceId)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_URL, manga.url)
@@ -60,12 +67,12 @@ class BrowseActivity : AppCompatActivity() {
                 putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, manga.thumbnail_url ?: "")
             })
         }
-        rv.layoutManager = LinearLayoutManager(this)
+        rv.layoutManager = GridLayoutManager(this, 3)
         rv.adapter = adapter
 
         findViewById<Button>(R.id.btnBrowseBack).setOnClickListener { finish() }
         findViewById<Button>(R.id.btnBrowseWeb).setOnClickListener {
-            val baseUrl = (source as? HttpSource)?.baseUrl
+            val baseUrl = httpSrc?.baseUrl
             startActivity(Intent(this, WebViewActivity::class.java).apply {
                 if (!baseUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, baseUrl)
             })
@@ -112,6 +119,7 @@ class BrowseActivity : AppCompatActivity() {
                 val mp = result.getOrNull()
                 if (mp == null) {
                     val err = result.exceptionOrNull()
+                    android.util.Log.e("TinyMangaBrowse", "Browse failed for ${src.name}", err)
                     tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}\nTry WebView button if the site requires manual login/verification."
                     return@runOnUiThread
                 }
@@ -131,9 +139,12 @@ class BrowseActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private class MangaAdapter(
+    private class MangaGridAdapter(
+        private val executor: java.util.concurrent.ExecutorService,
+        private val client: okhttp3.OkHttpClient,
+        private val headers: okhttp3.Headers?,
         private val onClick: (SManga) -> Unit
-    ) : RecyclerView.Adapter<MangaAdapter.VH>() {
+    ) : RecyclerView.Adapter<MangaGridAdapter.VH>() {
         private var items: List<SManga> = emptyList()
 
         fun submit(newItems: List<SManga>) {
@@ -143,22 +154,43 @@ class BrowseActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_recent, parent, false)
+                .inflate(R.layout.item_library_card, parent, false)
             return VH(view)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.title.text = item.title
-            holder.meta.text = item.url
+            holder.unread.visibility = View.GONE
+            holder.cover.setImageBitmap(null)
+            val thumb = item.thumbnail_url
+            holder.cover.tag = thumb
+            if (!thumb.isNullOrBlank()) {
+                val ctx = holder.itemView.context.applicationContext
+                executor.execute {
+                    val bmp = ImageCache.loadCoverBitmap(
+                        context = ctx,
+                        url = thumb,
+                        targetWidth = 320,
+                        client = client,
+                        headers = headers
+                    )
+                    holder.cover.post {
+                        if (holder.cover.tag == thumb && bmp != null) {
+                            holder.cover.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
             holder.itemView.setOnClickListener { onClick(item) }
         }
 
         override fun getItemCount(): Int = items.size
 
         class VH(view: View) : RecyclerView.ViewHolder(view) {
-            val title: TextView = view.findViewById(R.id.tvItemTitle)
-            val meta: TextView = view.findViewById(R.id.tvItemMeta)
+            val cover: ImageView = view.findViewById(R.id.ivCardCover)
+            val unread: TextView = view.findViewById(R.id.tvCardUnread)
+            val title: TextView = view.findViewById(R.id.tvCardTitle)
         }
     }
 }

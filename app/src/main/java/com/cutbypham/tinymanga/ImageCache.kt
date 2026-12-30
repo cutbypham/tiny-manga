@@ -42,14 +42,22 @@ object ImageCache {
         }
     }
 
-    fun loadCoverBitmap(context: Context, url: String, targetWidth: Int = 280): Bitmap? {
+    fun loadCoverBitmap(
+        context: Context,
+        url: String,
+        targetWidth: Int = 280,
+        client: okhttp3.OkHttpClient = NetworkHelper.client,
+        headers: okhttp3.Headers? = null
+    ): Bitmap? {
         val cached = getBytes(context, "covers", url)
         val bytes = cached ?: runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", NetworkHelper.default.defaultUserAgent)
-                .build()
-            NetworkHelper.client.newCall(req).execute().use { resp ->
+            val builder = Request.Builder().url(url)
+            if (headers != null) {
+                builder.headers(headers)
+            } else {
+                builder.header("User-Agent", NetworkHelper.default.defaultUserAgent)
+            }
+            client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 resp.body?.bytes()
             }
