@@ -38,20 +38,27 @@ object ExtensionHost {
     var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
     var pendingChapters: List<eu.kanade.tachiyomi.source.model.SChapter> = emptyList()
 
-    fun getSource(id: Long, context: Context? = null): Source? {
+    fun getSource(id: Long, context: Context? = null, fallbackName: String? = null): Source? {
         sourceCache[id]?.let { return it }
         if (context != null) {
             listInstalled(context)
-            return sourceCache[id]
+            sourceCache[id]?.let { return it }
+            if (!fallbackName.isNullOrBlank()) {
+                return sourceCache.values.firstOrNull {
+                    it.name.equals(fallbackName, ignoreCase = true) && it.lang.equals("en", ignoreCase = true)
+                } ?: sourceCache.values.firstOrNull {
+                    it.name.equals(fallbackName, ignoreCase = true)
+                }
+            }
         }
         return null
     }
 
-    fun getCatalogueSource(id: Long, context: Context? = null): CatalogueSource? =
-        getSource(id, context) as? CatalogueSource
+    fun getCatalogueSource(id: Long, context: Context? = null, fallbackName: String? = null): CatalogueSource? =
+        getSource(id, context, fallbackName) as? CatalogueSource
 
-    fun getHttpSource(id: Long, context: Context? = null): HttpSource? =
-        getSource(id, context) as? HttpSource
+    fun getHttpSource(id: Long, context: Context? = null, fallbackName: String? = null): HttpSource? =
+        getSource(id, context, fallbackName) as? HttpSource
 
     fun listInstalled(context: Context): List<InstalledExtension> {
         val pm = context.packageManager

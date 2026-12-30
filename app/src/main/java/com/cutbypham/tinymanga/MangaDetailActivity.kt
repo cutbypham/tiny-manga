@@ -21,6 +21,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SOURCE_ID = "extra_source_id"
+        const val EXTRA_SOURCE_NAME = "extra_source_name"
         const val EXTRA_MANGA_URL = "extra_manga_url"
         const val EXTRA_MANGA_TITLE = "extra_manga_title"
         const val EXTRA_MANGA_DESC = "extra_manga_desc"
@@ -45,6 +46,7 @@ class MangaDetailActivity : AppCompatActivity() {
         setContentView(R.layout.activity_manga_detail)
 
         val sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
+        val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME)
         val mangaUrl = intent.getStringExtra(EXTRA_MANGA_URL).orEmpty()
         val mangaTitle = intent.getStringExtra(EXTRA_MANGA_TITLE).orEmpty()
         val initialDesc = intent.getStringExtra(EXTRA_MANGA_DESC).orEmpty()
@@ -60,7 +62,7 @@ class MangaDetailActivity : AppCompatActivity() {
         btnFav = findViewById(R.id.btnDetailFav)
         btnSort = findViewById(R.id.btnChapterSort)
 
-        val source = ExtensionHost.getSource(sourceId, this)
+        val source = ExtensionHost.getSource(sourceId, this, sourceName)
         val mangaMemoRaw = intent.getStringExtra(EXTRA_MANGA_MEMO)
         val manga = ExtensionHost.pendingManga?.takeIf { it.url == mangaUrl }
             ?: SManga.create().apply {
@@ -224,12 +226,19 @@ class MangaDetailActivity : AppCompatActivity() {
                 }
             }
             if (chaptersRes.isFailure) {
-                android.util.Log.e("TinyMangaBrowse", "Chapters failed for $mangaTitle (url=${manga.url})", chaptersRes.exceptionOrNull())
+                var err = chaptersRes.exceptionOrNull()
+                if (err is java.lang.reflect.InvocationTargetException && err.targetException != null) {
+                    err = err.targetException
+                }
+                android.util.Log.e("TinyMangaBrowse", "Chapters failed for $mangaTitle (url=${manga.url})", err)
             }
             runOnUiThread {
                 val pair = chaptersRes.getOrNull()
                 if (pair == null) {
-                    val err = chaptersRes.exceptionOrNull()
+                    var err = chaptersRes.exceptionOrNull()
+                    if (err is java.lang.reflect.InvocationTargetException && err.targetException != null) {
+                        err = err.targetException
+                    }
                     tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                     return@runOnUiThread
                 }

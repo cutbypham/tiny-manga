@@ -147,6 +147,7 @@ class MainActivity : AppCompatActivity() {
             ExtensionHost.listInstalled(this)
             startActivity(Intent(this, MangaDetailActivity::class.java).apply {
                 putExtra(MangaDetailActivity.EXTRA_SOURCE_ID, entry.sourceId)
+                putExtra(MangaDetailActivity.EXTRA_SOURCE_NAME, entry.sourceName)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_URL, entry.mangaUrl)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_TITLE, entry.title)
                 putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, entry.thumbnailUrl ?: "")
