@@ -8,7 +8,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import android.util.SparseIntArray
+import android.view.GestureDetector
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -222,6 +224,35 @@ class ReaderActivity : AppCompatActivity() {
         btnNextChapter.setOnClickListener { openAdjacentChapter(-1) }
         updateChapterButtons()
 
+        val readerTapDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = false
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    val w = rvPages.width
+                    if (w <= 0) return false
+                    val ratio = e.x / w.toFloat()
+                    val zone = when {
+                        ratio < 0.22f -> -1
+                        ratio > 0.78f -> 1
+                        else -> 0
+                    }
+                    handleTapZone(zone)
+                    return true
+                }
+            }
+        )
+        rvPages.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                // Only handle single-finger taps; never block scroll, fling, or pinch-to-zoom.
+                if (e.pointerCount == 1) {
+                    readerTapDetector.onTouchEvent(e)
+                }
+                return false
+            }
+        })
+
         rvPages.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
@@ -339,8 +370,7 @@ class ReaderActivity : AppCompatActivity() {
                 pageAdapter = PageAdapter(
                     source = comic,
                     targetWidth = screenWidth,
-                    minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360),
-                    onTapZone = { zone -> handleTapZone(zone) }
+                    minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360)
                 )
                 rvPages.adapter = pageAdapter
                 applyLayoutMode()
@@ -447,8 +477,14 @@ class ReaderActivity : AppCompatActivity() {
     private fun updateChapterButtons() {
         val hasList = chapterUrls.size > 1 && chapterIndex in chapterUrls.indices
         // Newest-first list: Prev (older) exists when index < lastIndex; Next (newer) exists when index > 0
-        btnPrevChapter.visibility = if (hasList && chapterIndex < chapterUrls.lastIndex) View.VISIBLE else View.GONE
-        btnNextChapter.visibility = if (hasList && chapterIndex > 0) View.VISIBLE else View.GONE
+        val hasPrev = hasList && chapterIndex < chapterUrls.lastIndex
+        val hasNext = hasList && chapterIndex > 0
+        btnPrevChapter.visibility = if (hasList) View.VISIBLE else View.GONE
+        btnPrevChapter.isEnabled = hasPrev
+        btnPrevChapter.alpha = if (hasPrev) 1.0f else 0.28f
+        btnNextChapter.visibility = if (hasList) View.VISIBLE else View.GONE
+        btnNextChapter.isEnabled = hasNext
+        btnNextChapter.alpha = if (hasNext) 1.0f else 0.28f
     }
 
     override fun onPause() {
@@ -605,8 +641,7 @@ class ReaderActivity : AppCompatActivity() {
     private inner class PageAdapter(
         private val source: ComicSource,
         private val targetWidth: Int,
-        private val minPlaceholderHeight: Int,
-        private val onTapZone: (Int) -> Unit
+        private val minPlaceholderHeight: Int
     ) : RecyclerView.Adapter<PageAdapter.PageVH>() {
 
         private var isVertical: Boolean = true
@@ -621,7 +656,6 @@ class ReaderActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
             val iv = ZoomableImageView(parent.context).apply {
                 setBackgroundColor(0xFF000000.toInt())
-                this.onTapZone = onTapZone
             }
             return PageVH(iv)
         }
