@@ -46,6 +46,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".SourcePreferencesActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".BrowseActivity"
             android:exported="false" />
 

@@ -53,6 +53,18 @@ class ExtensionsActivity : AppCompatActivity() {
                     .show()
             }
         }
+        adapter.onLongClick = { ext ->
+            val enSources = ext.sources.filter { it.lang.equals("en", ignoreCase = true) }
+            val s = (if (enSources.isNotEmpty()) enSources else ext.sources).firstOrNull()
+            if (s is eu.kanade.tachiyomi.source.ConfigurableSource) {
+                startActivity(Intent(this, SourcePreferencesActivity::class.java).apply {
+                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_ID, s.id)
+                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_NAME, "${s.name} Settings")
+                })
+            } else {
+                Toast.makeText(this, "No settings for ${ext.name}", Toast.LENGTH_SHORT).show()
+            }
+        }
         rvExtensions.layoutManager = LinearLayoutManager(this)
         rvExtensions.adapter = adapter
 
@@ -170,6 +182,7 @@ class ExtensionsActivity : AppCompatActivity() {
     private class ExtAdapter(
         private val onClick: (InstalledExtension) -> Unit
     ) : RecyclerView.Adapter<ExtAdapter.VH>() {
+        var onLongClick: ((InstalledExtension) -> Unit)? = null
         private var items: List<InstalledExtension> = emptyList()
 
         fun submit(newItems: List<InstalledExtension>) {
@@ -187,8 +200,14 @@ class ExtensionsActivity : AppCompatActivity() {
             val item = items[position]
             val nsfwTag = if (item.isNsfw) " · 18+" else ""
             holder.name.text = "${item.name} v${item.versionName}$nsfwTag"
-            holder.meta.text = "${item.pkgName}\n${item.status}"
+            val hasSettings = item.sources.any { it is eu.kanade.tachiyomi.source.ConfigurableSource }
+            val settingsHint = if (hasSettings) "\nHold for extension settings" else ""
+            holder.meta.text = "${item.pkgName}\n${item.status}$settingsHint"
             holder.itemView.setOnClickListener { onClick(item) }
+            holder.itemView.setOnLongClickListener {
+                onLongClick?.invoke(item)
+                true
+            }
         }
 
         override fun getItemCount(): Int = items.size

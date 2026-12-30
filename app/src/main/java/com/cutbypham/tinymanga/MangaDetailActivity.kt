@@ -279,7 +279,8 @@ class MangaDetailActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val details = pair.first
-                val chapters = pair.second
+                val rawChapters = pair.second
+                val chapters = deduplicateChapters(rawChapters)
                 if (details?.description?.isNotBlank() == true) {
                     tvDesc.text = details.description
                     tvDesc.visibility = View.VISIBLE
@@ -289,7 +290,9 @@ class MangaDetailActivity : AppCompatActivity() {
                 }
                 loadedChapters = chapters
                 val unreadNow = chapters.count { it.url !in readUrls }
-                tvStatus.text = "${chapters.size} chapters · $unreadNow unread · hold for options"
+                val dupRemoved = (rawChapters.size - chapters.size).coerceAtLeast(0)
+                val dupNote = if (dupRemoved > 0) " (-$dupRemoved dup)" else ""
+                tvStatus.text = "${chapters.size} chapters$dupNote · $unreadNow unread · hold for options"
                 if (chapters.isNotEmpty()) {
                     val nextUnread = chapters.asReversed().firstOrNull { it.url !in readUrls }
                     btnResume.text = when {
@@ -324,6 +327,22 @@ class MangaDetailActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun deduplicateChapters(input: List<SChapter>): List<SChapter> {
+        val seen = linkedMapOf<String, SChapter>()
+        for (ch in input) {
+            val key = if (ch.chapter_number >= 0f) {
+                "num:${ch.chapter_number}"
+            } else {
+                "name:${ProgressStore.normalizeId(ch.name)}"
+            }
+            val prev = seen[key]
+            if (prev == null || ch.date_upload > prev.date_upload) {
+                seen[key] = ch
+            }
+        }
+        return seen.values.toList()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -370,7 +389,8 @@ class MangaDetailActivity : AppCompatActivity() {
             val last = isLastRead(item)
             val downloaded = isDownloaded(item)
 
-            // Mihon-style Read / Unread / Last-Read visual distinction
+            // Unmistakable Mihon-style Read / Unread / Last-Read distinction
+            holder.itemView.alpha = if (read && !last) 0.42f else 1.0f
             holder.title.text = buildString {
                 if (!read && !last) append("● ")
                 append(item.name)
@@ -379,8 +399,8 @@ class MangaDetailActivity : AppCompatActivity() {
             holder.title.setTextColor(
                 when {
                     last -> 0xFF93C5FD.toInt()
-                    read -> 0xFF52525B.toInt()
-                    else -> 0xFFF4F4F5.toInt()
+                    read -> 0xFF71717A.toInt()
+                    else -> 0xFFFFFFFF.toInt()
                 }
             )
             holder.title.setTypeface(

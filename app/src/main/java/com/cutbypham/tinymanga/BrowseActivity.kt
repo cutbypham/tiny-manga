@@ -85,11 +85,21 @@ class BrowseActivity : AppCompatActivity() {
             loadPage(1, append = false)
         }
         findViewById<Button>(R.id.btnBrowseBack).setOnClickListener { finish() }
-        findViewById<Button>(R.id.btnBrowseWeb).setOnClickListener {
+        val btnWeb = findViewById<Button>(R.id.btnBrowseWeb)
+        btnWeb.setOnClickListener {
             val baseUrl = httpSrc?.baseUrl
             startActivity(Intent(this, WebViewActivity::class.java).apply {
                 if (!baseUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, baseUrl)
             })
+        }
+        btnWeb.setOnLongClickListener {
+            if (source is eu.kanade.tachiyomi.source.ConfigurableSource) {
+                startActivity(Intent(this, SourcePreferencesActivity::class.java).apply {
+                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_ID, sourceId)
+                    putExtra(SourcePreferencesActivity.EXTRA_SOURCE_NAME, sourceName)
+                })
+                true
+            } else false
         }
         findViewById<Button>(R.id.btnBrowseSearch).setOnClickListener {
             currentQuery = etSearch.text?.toString()?.trim().orEmpty()
