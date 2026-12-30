@@ -100,10 +100,10 @@ class ReaderActivity : AppCompatActivity() {
     private var lastOpenUri: Uri? = null
     private var lastOpenIsTree: Boolean = false
 
-    private val pageCache = object : LruCache<Int, Bitmap>(
-        minOf((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt(), 48 * 1024).coerceAtLeast(8192)
+    private val pageCache = object : LruCache<Int, DecodedPage>(
+        minOf((Runtime.getRuntime().maxMemory() / 1024 / 4).toInt(), 96 * 1024).coerceAtLeast(16384)
     ) {
-        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+        override fun sizeOf(key: Int, value: DecodedPage): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     private val pageHeights = SparseIntArray()
 
@@ -617,8 +617,6 @@ class ReaderActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
             val iv = ZoomableImageView(parent.context).apply {
-                adjustViewBounds = true
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
                 setBackgroundColor(0xFF000000.toInt())
                 this.onTapZone = onTapZone
             }
@@ -636,40 +634,39 @@ class ReaderActivity : AppCompatActivity() {
             } else {
                 0
             }
-            holder.imageView.resetZoom()
             holder.imageView.tag = position
             holder.pending?.cancel(true)
 
             val cached = pageCache.get(position)
-            if (cached != null && !cached.isRecycled) {
-                holder.imageView.setImageBitmap(cached)
-                if (isVertical && cached.width > 0) {
-                    val estH = (cached.height.toLong() * targetWidth / cached.width).toInt()
+            if (cached != null && cached.isValid) {
+                if (isVertical && cached.totalWidth > 0) {
+                    val estH = (cached.totalHeight.toLong() * targetWidth / cached.totalWidth).toInt()
                     if (estH > 0) {
                         pageHeights.put(position, estH)
                         holder.imageView.minimumHeight = estH
                     }
                 }
+                holder.imageView.setPage(cached, isVertical)
                 schedulePrefetch(position)
                 return
             }
 
-            holder.imageView.setImageBitmap(null)
+            holder.imageView.setPage(null, isVertical)
             holder.pending = decodeExecutor.submit {
-                val bmp = PageDecoder.decode(source, position, targetWidth)
-                if (bmp != null) {
-                    pageCache.put(position, bmp)
+                val decoded = PageDecoder.decode(source, position, targetWidth)
+                if (decoded != null) {
+                    pageCache.put(position, decoded)
                 }
                 holder.imageView.post {
-                    if (holder.imageView.tag == position && bmp != null && !bmp.isRecycled) {
-                        if (isVertical && bmp.width > 0) {
-                            val estH = (bmp.height.toLong() * targetWidth / bmp.width).toInt()
+                    if (holder.imageView.tag == position && decoded != null && decoded.isValid) {
+                        if (isVertical && decoded.totalWidth > 0) {
+                            val estH = (decoded.totalHeight.toLong() * targetWidth / decoded.totalWidth).toInt()
                             if (estH > 0) {
                                 pageHeights.put(position, estH)
                                 holder.imageView.minimumHeight = estH
                             }
                         }
-                        holder.imageView.setImageBitmap(bmp)
+                        holder.imageView.setPage(decoded, isVertical)
                         if (firstPageLogged.compareAndSet(false, true)) {
                             Log.i(
                                 "TinyMangaPerf",
@@ -694,7 +691,7 @@ class ReaderActivity : AppCompatActivity() {
         override fun onViewRecycled(holder: PageVH) {
             holder.pending?.cancel(true)
             holder.pending = null
-            holder.imageView.setImageBitmap(null)
+            holder.imageView.setPage(null, isVertical)
         }
 
         override fun getItemCount(): Int = source.pageCount
