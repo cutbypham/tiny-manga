@@ -25,8 +25,10 @@ class MainActivity : AppCompatActivity() {
 
     private val executor = Executors.newFixedThreadPool(4)
     private var currentTab = Tab.LIBRARY
+    private var sortByUnread = true
 
     private lateinit var tvHeaderTitle: TextView
+    private lateinit var btnHeaderSort: Button
     private lateinit var btnHeaderAction: Button
     private lateinit var tvSyncStatus: TextView
     private lateinit var rvLibrary: RecyclerView
@@ -132,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle)
+        btnHeaderSort = findViewById(R.id.btnHeaderSort)
         btnHeaderAction = findViewById(R.id.btnHeaderAction)
         tvSyncStatus = findViewById(R.id.tvSyncStatus)
         rvLibrary = findViewById(R.id.rvLibrary)
@@ -193,6 +196,11 @@ class MainActivity : AppCompatActivity() {
             importBackupLauncher.launch(arrayOf("*/*"))
         }
 
+        btnHeaderSort.setOnClickListener {
+            sortByUnread = !sortByUnread
+            btnHeaderSort.text = if (sortByUnread) "Unread ↓" else "A–Z"
+            refreshUi()
+        }
         btnHeaderAction.setOnClickListener { checkLibraryUpdates() }
 
         tabLibrary.setOnClickListener { switchTab(Tab.LIBRARY) }
@@ -251,6 +259,9 @@ class MainActivity : AppCompatActivity() {
         tabLibrary.setTextColor(if (currentTab == Tab.LIBRARY) activeColor else dimColor)
         tabHistory.setTextColor(if (currentTab == Tab.HISTORY) activeColor else dimColor)
         tabLocal.setTextColor(if (currentTab == Tab.LOCAL) activeColor else dimColor)
+        tabLibrary.setBackgroundResource(if (currentTab == Tab.LIBRARY) R.drawable.bg_tab_active else android.R.color.transparent)
+        tabHistory.setBackgroundResource(if (currentTab == Tab.HISTORY) R.drawable.bg_tab_active else android.R.color.transparent)
+        tabLocal.setBackgroundResource(if (currentTab == Tab.LOCAL) R.drawable.bg_tab_active else android.R.color.transparent)
 
         val pUri = ProgressStore.getSyncUri(this)
         val lUri = LibraryStore.getSyncUri(this)
@@ -263,16 +274,22 @@ class MainActivity : AppCompatActivity() {
         rvRecent.visibility = View.GONE
         panelLocal.visibility = View.GONE
         tvEmptyState.visibility = View.GONE
+        btnHeaderSort.visibility = if (currentTab == Tab.LIBRARY) View.VISIBLE else View.GONE
         btnHeaderAction.visibility = if (currentTab == Tab.LIBRARY) View.VISIBLE else View.GONE
 
         when (currentTab) {
             Tab.LIBRARY -> {
-                tvHeaderTitle.text = "Library"
-                val lib = LibraryStore.loadAll(this).values.sortedBy { it.title.lowercase() }
+                val all = LibraryStore.loadAll(this).values
+                val lib = if (sortByUnread) {
+                    all.sortedWith(compareByDescending<LibraryEntry> { it.unreadCount }.thenBy { it.title.lowercase() })
+                } else {
+                    all.sortedBy { it.title.lowercase() }
+                }
+                tvHeaderTitle.text = if (lib.isEmpty()) "Library" else "Library (${lib.size})"
                 libraryAdapter.submit(lib)
                 rvLibrary.visibility = View.VISIBLE
                 if (lib.isEmpty()) {
-                    tvEmptyState.text = "Library is empty.\nOpen Extensions to browse & add favorites, or use the Local tab for CBZ/folders."
+                    tvEmptyState.text = "Library is empty.\nOpen Browse to add favorites, or import a .tachibk backup from Local."
                     tvEmptyState.visibility = View.VISIBLE
                 }
             }

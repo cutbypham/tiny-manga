@@ -42,7 +42,7 @@ object KomikkuBackupImporter {
         }
 
         val nowIso = ProgressStore.nowIso()
-        var libCount = 0
+        val importedLibrary = mutableMapOf<String, LibraryEntry>()
         var histCount = 0
         val foundSources = mutableSetOf<String>()
 
@@ -53,6 +53,7 @@ object KomikkuBackupImporter {
                 var url = ""
                 var title = ""
                 var thumb: String? = null
+                var isFavorite = true // proto3 default in Tachiyomi/Komikku BackupManga
                 var totalChapters = 0
                 var readChapters = 0
                 val chapterNames = mutableMapOf<String, String>()
@@ -66,6 +67,7 @@ object KomikkuBackupImporter {
                         f2 == 1 && w2 == 0 -> sourceId = v2
                         f2 == 2 && w2 == 2 -> url = bytes.decodeToString(s2, e2)
                         f2 == 3 && w2 == 2 -> title = bytes.decodeToString(s2, e2)
+                        f2 == 100 && w2 == 0 -> isFavorite = v2 != 0L
                         (f2 == 9 || f2 == 13) && w2 == 2 -> {
                             val candidate = bytes.decodeToString(s2, e2)
                             if (candidate.startsWith("http")) thumb = candidate
@@ -113,9 +115,8 @@ object KomikkuBackupImporter {
                         runCatching { Instant.ofEpochMilli(latestReadMs).toString() }.getOrDefault(nowIso)
                     } else nowIso
 
-                    LibraryStore.upsert(
-                        context,
-                        LibraryEntry(
+                    if (isFavorite) {
+                        importedLibrary[id] = LibraryEntry(
                             id = id,
                             title = title,
                             sourceId = sourceId,
@@ -127,8 +128,7 @@ object KomikkuBackupImporter {
                             lastCheckedAt = nowIso,
                             updatedAt = updatedIso
                         )
-                    )
-                    libCount++
+                    }
 
                     if (latestReadMs > 0L && latestChUrl.isNotBlank()) {
                         val chName = chapterNames[latestChUrl] ?: latestChUrl
@@ -150,7 +150,8 @@ object KomikkuBackupImporter {
             }
         }
 
-        return ImportSummary(libCount, histCount, foundSources)
+        LibraryStore.replaceAll(context, importedLibrary)
+        return ImportSummary(importedLibrary.size, histCount, foundSources)
     }
 
     private fun readVarint(b: ByteArray, start: Int): Pair<Long, Int> {

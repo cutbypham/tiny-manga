@@ -68,6 +68,10 @@ object LibraryStore {
         writeAll(context, map)
     }
 
+    fun replaceAll(context: Context, map: Map<String, LibraryEntry>) {
+        writeAll(context, map)
+    }
+
     private fun writeAll(context: Context, map: Map<String, LibraryEntry>) {
         val json = serialize(map)
         writeAtomic(localFile(context), json)
