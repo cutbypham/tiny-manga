@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -48,6 +49,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val createSyncLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            persistReadWritePermission(uri)
+            ProgressStore.setSyncUri(this, uri)
+            refreshUi()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -73,7 +84,16 @@ class MainActivity : AppCompatActivity() {
             openFolderLauncher.launch(null)
         }
         findViewById<Button>(R.id.btnPickSync).setOnClickListener {
-            pickSyncLauncher.launch(arrayOf("application/json", "*/*"))
+            AlertDialog.Builder(this)
+                .setTitle("Syncthing progress.json")
+                .setItems(arrayOf("Pick existing progress.json", "Create new progress.json")) { _, which ->
+                    if (which == 0) {
+                        pickSyncLauncher.launch(arrayOf("application/json", "*/*"))
+                    } else {
+                        createSyncLauncher.launch("progress.json")
+                    }
+                }
+                .show()
         }
         findViewById<Button>(R.id.btnExtensions).setOnClickListener {
             startActivity(Intent(this, ExtensionsActivity::class.java))

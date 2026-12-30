@@ -21,15 +21,36 @@
         android:padding="16dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/tvReaderTitle"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="#FFF4F4F5"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnReaderBack"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="10dp"
+                android:background="#FF27272A"
+                android:minWidth="56dp"
+                android:paddingHorizontal="10dp"
+                android:text="Back"
+                android:textAllCaps="false"
+                android:textColor="#FFF4F4F5"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvReaderTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FFF4F4F5"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

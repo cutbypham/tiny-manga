@@ -2,8 +2,11 @@ package com.cutbypham.tinymanga
 
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -43,6 +46,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_reader)
 
         rvPages = findViewById(R.id.rvPages)
@@ -51,6 +55,8 @@ class ReaderActivity : AppCompatActivity() {
         tvPageIndicator = findViewById(R.id.tvPageIndicator)
         btnModeToggle = findViewById(R.id.btnModeToggle)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
+
+        findViewById<Button>(R.id.btnReaderBack).setOnClickListener { finish() }
 
         val uriRaw = intent.getStringExtra(EXTRA_URI)
         if (uriRaw.isNullOrBlank()) {
@@ -117,7 +123,7 @@ class ReaderActivity : AppCompatActivity() {
                 pageAdapter = PageAdapter(
                     source = comic,
                     targetWidth = screenWidth,
-                    onTap = { toggleHud() }
+                    onTapZone = { zone -> handleTapZone(zone) }
                 )
                 rvPages.adapter = pageAdapter
                 applyLayoutMode()
@@ -165,6 +171,42 @@ class ReaderActivity : AppCompatActivity() {
         rvPages.scrollToPosition(currentPage)
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                stepPage(1)
+                true
+            }
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                stepPage(-1)
+                true
+            }
+            else -> super.onKeyDown(keyCode, event)
+        }
+    }
+
+    private fun handleTapZone(zone: Int) {
+        when (zone) {
+            -1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) 1 else -1)
+            1 -> stepPage(if (currentMode == ProgressStore.MODE_RTL) -1 else 1)
+            else -> toggleHud()
+        }
+    }
+
+    private fun stepPage(delta: Int) {
+        val total = source?.pageCount ?: return
+        if (total <= 0) return
+        val target = (currentPage + delta).coerceIn(0, total - 1)
+        if (target != currentPage) {
+            currentPage = target
+            rvPages.scrollToPosition(target)
+            updateHud()
+            persistProgress()
+        } else if (delta != 0) {
+            toggleHud()
+        }
+    }
+
     private fun toggleHud() {
         hudOverlay.visibility = if (hudOverlay.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
@@ -199,7 +241,7 @@ class ReaderActivity : AppCompatActivity() {
     private inner class PageAdapter(
         private val source: ComicSource,
         private val targetWidth: Int,
-        private val onTap: () -> Unit
+        private val onTapZone: (Int) -> Unit
     ) : RecyclerView.Adapter<PageAdapter.PageVH>() {
 
         private var isVertical: Boolean = true
@@ -216,7 +258,31 @@ class ReaderActivity : AppCompatActivity() {
                 adjustViewBounds = true
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setBackgroundColor(0xFF000000.toInt())
-                setOnClickListener { onTap() }
+                isClickable = true
+                var downX = 0f
+                var downY = 0f
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.x
+                            downY = event.y
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            val dx = kotlin.math.abs(event.x - downX)
+                            val dy = kotlin.math.abs(event.y - downY)
+                            if (dx < 24f && dy < 24f && v.width > 0) {
+                                val ratio = event.x / v.width.toFloat()
+                                val zone = when {
+                                    ratio < 0.3f -> -1
+                                    ratio > 0.7f -> 1
+                                    else -> 0
+                                }
+                                onTapZone(zone)
+                            }
+                        }
+                    }
+                    false
+                }
             }
             return PageVH(iv)
         }
