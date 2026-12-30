@@ -97,7 +97,7 @@ class ExtensionsActivity : AppCompatActivity() {
 
     private fun showRepoDialog() {
         val repos = ExtensionRepoClient.getRepos(this)
-        val options = mutableListOf("Add repo index.min.json URL")
+        val options = mutableListOf("Add repo URL (index.pb)")
         options.addAll(repos.map { "Browse: $it" })
         AlertDialog.Builder(this)
             .setTitle("Extension Repos (user-supplied)")
@@ -110,7 +110,7 @@ class ExtensionsActivity : AppCompatActivity() {
 
     private fun promptAddRepoUrl() {
         val input = EditText(this).apply {
-            hint = "https://.../index.min.json"
+            hint = "https://.../index.pb"
             setSingleLine(true)
         }
         AlertDialog.Builder(this)

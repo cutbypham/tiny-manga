@@ -52,7 +52,7 @@ gradle assembleRelease
 - **Offline downloads:** long-press any chapter to save as local `.cbz` (automatically opened offline)
 - **Syncthing sync:** zero-server **`progress.json` + `library.json`** (atomic writes, last-write-wins merge, pick existing or create new)
 - **OLED Reader:** **Vertical / Paged RTL / Paged LTR**, **pinch-to-zoom + double-tap zoom**, left/center/right tap zones, volume-key paging, keep screen on, HUD Back, **Prev/Next Chapter + auto-advance**, bounded `RGB_565` decoder
-- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `UncaughtExceptionInterceptor`, `UserAgentInterceptor`, pass-through `CloudflareInterceptor`, `Injekt` (`InjektKt.getInjekt()` + `FullTypeReference`), `OkHttp 5.3.0` + `okhttp-brotli` + `okhttp-zstd`, `kotlinx-serialization-json 1.9.0` + `-okio`, `Jsoup`, `RxJava 1`, `androidx.preference`, plus user-supplied `index.min.json` repo browser & Android installer handoff
+- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `UncaughtExceptionInterceptor`, `UserAgentInterceptor`, pass-through `CloudflareInterceptor`, `Injekt` (`InjektKt.getInjekt()` + `FullTypeReference`), `OkHttp 5.3.0` + `okhttp-brotli` + `okhttp-zstd`, `kotlinx-serialization-json 1.9.0` + `-okio`, `Jsoup`, `RxJava 1`, `androidx.preference`, plus user-supplied `index.pb` repo browser, `mihon://extension-store` deep-link support, & Android installer handoff
 - Zero built-in sources, zero default repo URLs, no anti-bot bypass (manual in-app `WebView` only)
 
 ## License

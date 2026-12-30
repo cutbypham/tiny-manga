@@ -729,7 +729,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRepoDialog() {
         val repos = ExtensionRepoClient.getRepos(this)
-        val options = mutableListOf("Add repo URL (index.pb / index.min.json)")
+        val options = mutableListOf("Add repo URL (index.pb)")
         if (repos.isNotEmpty()) options.add("Refresh repo list")
         options.addAll(repos.map { "Remove: $it" })
         AlertDialog.Builder(this)

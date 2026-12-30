@@ -26,7 +26,7 @@ data class RepoExtensionItem(
 
 /**
  * Fetches user-provided Tachiyomi/Mihon/Keiyoushi extension repo index files
- * (`index.pb` gzipped Protobuf, `index.min.json`, or `index.json`), with RAM + disk caching.
+ * (`index.pb` gzipped Protobuf), with RAM + disk caching.
  * Zero default repo URLs are bundled in tiny-manga.
  */
 object ExtensionRepoClient {
@@ -75,15 +75,10 @@ object ExtensionRepoClient {
     }
 
     fun normalizeRepoUrl(raw: String): String {
-        var clean = raw.trim()
+        val clean = raw.trim()
         if (clean.isEmpty()) return ""
-        if (clean.endsWith(".pb/index.min.json", ignoreCase = true)) {
-            clean = clean.removeSuffix("/index.min.json")
-        } else if (clean.endsWith(".pb/index.json", ignoreCase = true)) {
-            clean = clean.removeSuffix("/index.json")
-        }
         return when {
-            clean.endsWith(".pb", ignoreCase = true) || clean.endsWith(".json", ignoreCase = true) -> clean
+            clean.endsWith(".pb", ignoreCase = true) -> clean
             clean.endsWith("/") -> "${clean}index.pb"
             else -> "$clean/index.pb"
         }
@@ -165,33 +160,7 @@ object ExtensionRepoClient {
     }
 
     fun fetchIndex(repoUrl: String): Result<List<RepoExtensionItem>> = runCatching {
-        val normalized = normalizeRepoUrl(repoUrl)
-        val baseDir = normalized.substringBeforeLast('/') + "/"
-        val candidates = buildList {
-            add(normalized)
-            when {
-                normalized.endsWith(".pb", ignoreCase = true) -> {
-                    add("${baseDir}index.min.json")
-                    add("${baseDir}index.json")
-                }
-                normalized.endsWith("index.min.json", ignoreCase = true) -> {
-                    add("${baseDir}index.pb")
-                    add("${baseDir}index.json")
-                }
-                normalized.endsWith("index.json", ignoreCase = true) -> {
-                    add("${baseDir}index.pb")
-                    add("${baseDir}index.min.json")
-                }
-            }
-        }.distinct()
-
-        var firstErr: Throwable? = null
-        for (candidate in candidates) {
-            val res = runCatching { fetchRawIndex(candidate) }
-            if (res.isSuccess) return@runCatching res.getOrThrow()
-            if (firstErr == null) firstErr = res.exceptionOrNull()
-        }
-        throw firstErr ?: error("Failed to fetch repo index")
+        fetchRawIndex(normalizeRepoUrl(repoUrl))
     }
 
     private fun fetchRawIndex(url: String): List<RepoExtensionItem> {
@@ -211,59 +180,7 @@ object ExtensionRepoClient {
         } else {
             rawBytes
         }
-
-        val firstNonWs = bytes.firstOrNull { it != ' '.code.toByte() && it != '\n'.code.toByte() && it != '\r'.code.toByte() && it != '\t'.code.toByte() }
-        return if (firstNonWs == '['.code.toByte() || firstNonWs == '{'.code.toByte()) {
-            parseJsonIndex(url, String(bytes, Charsets.UTF_8))
-        } else {
-            parseProtobufIndex(bytes)
-        }
-    }
-
-    private fun parseJsonIndex(url: String, body: String): List<RepoExtensionItem> {
-        val baseDir = url.substringBeforeLast('/') + "/"
-        val trimmed = body.trim()
-        val arr = if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
-        } else {
-            JSONObject(trimmed).optJSONArray("extensions") ?: JSONArray()
-        }
-        val out = mutableListOf<RepoExtensionItem>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val apk = obj.optString("apk", "")
-            val pkg = obj.optString("pkg", "")
-            if (apk.isBlank()) continue
-            val rawIcon = obj.optString("icon", "")
-            val iconUrl = when {
-                rawIcon.startsWith("http") -> rawIcon
-                rawIcon.isNotBlank() -> "$baseDir$rawIcon"
-                pkg.isNotBlank() -> "${baseDir}icon/$pkg.png"
-                else -> ""
-            }
-            val sourcesArr = obj.optJSONArray("sources")
-            val firstBaseUrl = if (sourcesArr != null && sourcesArr.length() > 0) {
-                sourcesArr.optJSONObject(0)?.optString("baseUrl", "").orEmpty()
-            } else {
-                ""
-            }
-            out.add(
-                RepoExtensionItem(
-                    name = cleanName(obj.optString("name", apk)),
-                    pkg = pkg,
-                    apk = apk.substringAfterLast('/'),
-                    lang = obj.optString("lang", ""),
-                    version = obj.optString("version", ""),
-                    versionCode = obj.optLong("code", 0L),
-                    nsfw = obj.optInt("nsfw", 0) == 1,
-                    apkUrl = if (apk.startsWith("http")) apk else "${baseDir}apk/$apk",
-                    iconUrl = iconUrl,
-                    baseUrl = firstBaseUrl,
-                    repoShortName = ""
-                )
-            )
-        }
-        return out.sortedBy { it.name.lowercase(Locale.ENGLISH) }
+        return parseProtobufIndex(bytes)
     }
 
     private fun parseProtobufIndex(data: ByteArray): List<RepoExtensionItem> {
