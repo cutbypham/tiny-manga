@@ -205,8 +205,9 @@ class MangaDetailActivity : AppCompatActivity() {
 
         loadCover()
         executor.execute {
-            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
-            runOnUiThread { adapter.notifyDataSetChanged() }
+            if (ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)) {
+                runOnUiThread { adapter.notifyDataSetChanged() }
+            }
         }
 
         val cached = ChapterCache.load(this, sourceId, mangaUrl)
@@ -215,10 +216,6 @@ class MangaDetailActivity : AppCompatActivity() {
             if (!cached.thumbnailUrl.isNullOrBlank() && thumbUrl.isNullOrBlank()) {
                 thumbUrl = cached.thumbnailUrl
                 loadCover()
-        executor.execute {
-            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
-            runOnUiThread { adapter.notifyDataSetChanged() }
-        }
             }
             lastRawCount = cached.rawCount
             loadedChapters = cached.chapters
@@ -267,12 +264,15 @@ class MangaDetailActivity : AppCompatActivity() {
         if (coverBitmap != null) {
             h.cover.setImageBitmap(coverBitmap)
             h.cover.visibility = View.VISIBLE
+        } else if (!thumbUrl.isNullOrBlank()) {
+            h.cover.setImageBitmap(null)
+            h.cover.visibility = View.VISIBLE
         } else {
             h.cover.visibility = View.GONE
         }
 
         val fav = LibraryStore.isFavorite(this, seriesId)
-        val tint = if (fav) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt()
+        val tint = if (fav) 0xFFFAFAFA.toInt() else 0xFF71717A.toInt()
         h.libIcon.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
         h.libIcon.setColorFilter(tint)
         h.libLabel.text = if (fav) "SAVED" else "SAVE"
@@ -303,19 +303,33 @@ class MangaDetailActivity : AppCompatActivity() {
             }
             adapter.notifyItemChanged(0)
         }
-        h.btnWeb.setOnClickListener { openWebView() }
-        h.btnRefresh.setOnClickListener { loadChapters(silentRefresh = false) }
 
         if (descText.isNotBlank()) {
             h.desc.text = descText
             h.desc.maxLines = if (descExpanded) Int.MAX_VALUE else 3
             h.desc.visibility = View.VISIBLE
-            h.desc.setOnClickListener {
+            val toggleDesc = View.OnClickListener {
                 descExpanded = !descExpanded
                 h.desc.maxLines = if (descExpanded) Int.MAX_VALUE else 3
+                h.descToggle.text = if (descExpanded) "SHOW LESS ▴" else "SHOW MORE ▾"
+            }
+            h.desc.setOnClickListener(toggleDesc)
+            h.descToggle.setOnClickListener(toggleDesc)
+            if (descExpanded) {
+                h.descToggle.text = "SHOW LESS ▴"
+                h.descToggle.visibility = View.VISIBLE
+            } else {
+                h.descToggle.text = "SHOW MORE ▾"
+                h.desc.post {
+                    val layout = h.desc.layout
+                    val ellipsized = layout != null && layout.lineCount > 0 &&
+                        layout.getEllipsisCount(layout.lineCount - 1) > 0
+                    h.descToggle.visibility = if (ellipsized || descText.length > 130) View.VISIBLE else View.GONE
+                }
             }
         } else {
             h.desc.visibility = View.GONE
+            h.descToggle.visibility = View.GONE
         }
 
         if (loadedChapters.isNotEmpty()) {
@@ -467,10 +481,6 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (details?.thumbnail_url?.isNotBlank() == true && thumbUrl.isNullOrBlank()) {
                     thumbUrl = details.thumbnail_url
                     loadCover()
-        executor.execute {
-            ChapterDownloader.refreshDownloadedSet(applicationContext, mangaTitle)
-            runOnUiThread { adapter.notifyDataSetChanged() }
-        }
                 }
                 readKeys.addAll(res.discoveredReadKeys)
                 lastRawCount = res.rawCount
@@ -538,11 +548,22 @@ class MangaDetailActivity : AppCompatActivity() {
     }
 
     private fun toggleChapterSelection(ch: SChapter, pos: Int) {
+        val wasSelecting = selectedChapterUrls.isNotEmpty()
         if (!selectedChapterUrls.remove(ch.url)) {
             selectedChapterUrls.add(ch.url)
         }
         lastSelectedPos = pos
-        updateSelectionUi()
+        if (wasSelecting && selectedChapterUrls.isNotEmpty()) {
+            tvSelCount.text = "${selectedChapterUrls.size} SELECTED"
+            val anyDownloaded = loadedChapters.any {
+                it.url in selectedChapterUrls && ChapterDownloader.isDownloaded(this, mangaTitle, it.name)
+            }
+            btnBatchDelete.alpha = if (anyDownloaded) 1.0f else 0.35f
+            btnBatchDelete.isEnabled = anyDownloaded
+            adapter.notifyItemChanged(pos + 1)
+        } else {
+            updateSelectionUi()
+        }
     }
 
     private fun onChapterLongPress(ch: SChapter, pos: Int) {
@@ -851,6 +872,7 @@ class MangaDetailActivity : AppCompatActivity() {
         }
 
         private var items: List<SChapter> = emptyList()
+        private var selectableBgResId: Int = 0
 
         fun submit(newItems: List<SChapter>) {
             items = newItems
@@ -883,14 +905,16 @@ class MangaDetailActivity : AppCompatActivity() {
             val selected = isSelected(item)
             val downloaded = isDownloaded(item)
 
+            chHolder.itemView.alpha = 1.0f
             if (selected) {
                 chHolder.itemView.setBackgroundColor(0xFF1A1A1D.toInt())
-                chHolder.itemView.alpha = 1.0f
             } else {
-                val tv = android.util.TypedValue()
-                chHolder.itemView.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-                chHolder.itemView.setBackgroundResource(tv.resourceId)
-                chHolder.itemView.alpha = if (read) 0.36f else 1.0f
+                if (selectableBgResId == 0) {
+                    val tv = android.util.TypedValue()
+                    chHolder.itemView.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                    selectableBgResId = tv.resourceId
+                }
+                chHolder.itemView.setBackgroundResource(selectableBgResId)
             }
             val labelText = buildString {
                 if (selected) append("✓ ")
@@ -915,7 +939,7 @@ class MangaDetailActivity : AppCompatActivity() {
                 chHolder.title.setTypeface(null, Typeface.BOLD)
             } else {
                 chHolder.title.text = labelText
-                chHolder.title.setTextColor(0xFF71717A.toInt())
+                chHolder.title.setTextColor(0xFF52525B.toInt())
                 chHolder.title.setTypeface(null, Typeface.NORMAL)
             }
 
@@ -929,7 +953,9 @@ class MangaDetailActivity : AppCompatActivity() {
                 dateStr.ifBlank { null },
                 item.scanlator?.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
-            chHolder.meta.setTextColor(if (read && !selected) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
+            chHolder.meta.setTextColor(
+                if (selected || !read) 0xFFA1A1AA.toInt() else 0xFF3F3F46.toInt()
+            )
             chHolder.itemView.setOnClickListener { onClick(item, chPos) }
             chHolder.itemView.setOnLongClickListener {
                 onLongClick(item, chPos)
@@ -945,9 +971,8 @@ class MangaDetailActivity : AppCompatActivity() {
             val btnLib: LinearLayout = view.findViewById(R.id.btnActionLibrary)
             val libIcon: ImageView = view.findViewById(R.id.ivActionLibIcon)
             val libLabel: TextView = view.findViewById(R.id.tvActionLibLabel)
-            val btnWeb: LinearLayout = view.findViewById(R.id.btnActionWeb)
-            val btnRefresh: LinearLayout = view.findViewById(R.id.btnActionRefresh)
             val desc: TextView = view.findViewById(R.id.tvDetailDesc)
+            val descToggle: TextView = view.findViewById(R.id.tvDetailDescToggle)
             val btnResume: Button = view.findViewById(R.id.btnDetailResume)
             val status: TextView = view.findViewById(R.id.tvDetailStatus)
             val btnRetry: Button = view.findViewById(R.id.btnDetailRetry)

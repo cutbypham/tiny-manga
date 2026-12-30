@@ -31,23 +31,27 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.16"
             android:maxLines="1"
-            android:textColor="#FFE3E2E6"
-            android:textSize="19sp"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnBrowseFeed"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="30dp"
             android:layout_marginEnd="4dp"
             android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
             android:minWidth="0dp"
             android:paddingHorizontal="10dp"
-            android:text="Popular"
-            android:textAllCaps="false"
-            android:textColor="#FFE3E2E6"
-            android:textSize="11sp" />
+            android:text="POPULAR"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="10sp" />
 
         <ImageButton
             android:id="@+id/btnBrowseSettings"
@@ -58,7 +62,7 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_settings"
-            android:tint="#FFE3E2E6"
+            android:tint="#FFFAFAFA"
             android:visibility="gone" />
 
         <ImageButton
@@ -70,8 +74,13 @@
             android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_web"
-            android:tint="#FFE3E2E6" />
+            android:tint="#FFFAFAFA" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#FF1C1C1F" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -82,38 +91,39 @@
         <EditText
             android:id="@+id/etBrowseSearch"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/bg_input"
-            android:hint="Search title (empty = popular)"
+            android:fontFamily="monospace"
+            android:hint="Search title..."
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:paddingHorizontal="12dp"
             android:singleLine="true"
-            android:textColor="#FFE3E2E6"
-            android:textColorHint="#FF71717A"
-            android:textSize="13sp" />
+            android:textColor="#FFFAFAFA"
+            android:textColorHint="#FF52525B"
+            android:textSize="12.5sp" />
 
         <Button
             android:id="@+id/btnBrowseSearch"
             android:layout_width="wrap_content"
-            android:layout_height="42dp"
+            android:layout_height="40dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_btn_accent"
+            android:background="@drawable/bg_btn_primary"
             android:fontFamily="monospace"
-            android:minWidth="56dp"
-            android:paddingHorizontal="16dp"
+            android:minWidth="54dp"
+            android:paddingHorizontal="14dp"
             android:text="GO"
             android:textAllCaps="true"
             android:textColor="#FF000000"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:layout_marginBottom="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -123,19 +133,21 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:fontFamily="monospace"
             android:textColor="#FF71717A"
-            android:textSize="11.5sp" />
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/btnBrowseRetry"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="30dp"
             android:background="@drawable/bg_btn"
-            android:paddingHorizontal="12dp"
-            android:text="Retry"
-            android:textAllCaps="false"
-            android:textColor="#FFE3E2E6"
-            android:textSize="11sp"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="10dp"
+            android:text="RETRY"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="10sp"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -150,12 +162,14 @@
     <Button
         android:id="@+id/btnBrowseMore"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginVertical="10dp"
+        android:layout_height="40dp"
+        android:layout_marginVertical="8dp"
         android:background="@drawable/bg_btn"
-        android:text="Load More"
-        android:textAllCaps="false"
-        android:textColor="#FFE3E2E6"
+        android:fontFamily="monospace"
+        android:text="LOAD MORE"
+        android:textAllCaps="true"
+        android:textColor="#FFFAFAFA"
+        android:textSize="11sp"
         android:visibility="gone" />
 
 </LinearLayout>

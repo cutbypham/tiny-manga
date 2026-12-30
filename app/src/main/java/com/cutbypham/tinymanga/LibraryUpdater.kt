@@ -128,7 +128,7 @@ object LibraryUpdater {
         }
         latch.await()
         pool.shutdownNow()
-        recordAutoUpdateNow(appCtx)
+        if (recordTimestamp) recordAutoUpdateNow(appCtx)
         return UpdateSummary(entries.size, foundNew.get(), missingSources.get())
     }
 }

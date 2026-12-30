@@ -22,10 +22,11 @@ class ZoomableImageView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    var onTapZone: ((Int) -> Unit)? = null
-
     private var page: DecodedPage? = null
     private var verticalMode: Boolean = true
+
+    val isZoomed: Boolean
+        get() = currentScale > 1.01f
 
     private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val clipRect = Rect()
@@ -65,19 +66,6 @@ class ZoomableImageView @JvmOverloads constructor(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (width > 0) {
-                    val ratio = e.x / width.toFloat()
-                    val zone = when {
-                        ratio < 0.25f -> -1
-                        ratio > 0.75f -> 1
-                        else -> 0
-                    }
-                    onTapZone?.invoke(zone)
-                }
-                return true
-            }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (currentScale > 1.05f) {

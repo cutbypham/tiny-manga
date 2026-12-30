@@ -55,7 +55,8 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Tab { LIBRARY, HISTORY, BROWSE, MORE }
 
-    private val executor = Executors.newFixedThreadPool(4)
+    private val executor = Executors.newFixedThreadPool(3)
+    private val imageExecutor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var libExtSearchRunnable: Runnable? = null
     private val libExtSearchToken = AtomicInteger(0)
@@ -272,14 +273,19 @@ class MainActivity : AppCompatActivity() {
         })
 
         libraryAdapter = LibraryAdapter(
-            executor = executor,
+            executor = imageExecutor,
             isSelecting = { selectedLibraryIds.isNotEmpty() },
             isSelected = { entry -> entry.id in selectedLibraryIds },
             onClick = { entry, pos ->
                 if (selectedLibraryIds.isNotEmpty()) {
                     if (!selectedLibraryIds.remove(entry.id)) selectedLibraryIds.add(entry.id)
                     lastLibSelectedPos = pos
-                    refreshUi()
+                    if (selectedLibraryIds.isNotEmpty()) {
+                        tvLibSelCount.text = "${selectedLibraryIds.size} SELECTED"
+                        libraryAdapter.notifyItemChanged(pos)
+                    } else {
+                        refreshUi()
+                    }
                 } else {
                     openLibraryEntry(entry)
                 }
@@ -304,12 +310,12 @@ class MainActivity : AppCompatActivity() {
         rvLibrary.layoutManager = GridLayoutManager(this, 2)
         rvLibrary.adapter = libraryAdapter
 
-        libExtAdapter = GlobalSearchAdapter(executor) { hit -> openSearchHit(hit) }
+        libExtAdapter = GlobalSearchAdapter(imageExecutor) { hit -> openSearchHit(hit) }
         rvLibExtHits.layoutManager = LinearLayoutManager(this)
         rvLibExtHits.adapter = libExtAdapter
 
         recentAdapter = RecentAdapter(
-            executor = executor,
+            executor = imageExecutor,
             onClick = { item -> openHistoryItem(item, autoResume = false) },
             onPlayClick = { item -> openHistoryItem(item, autoResume = true) },
             onLongClick = { item ->
@@ -326,7 +332,7 @@ class MainActivity : AppCompatActivity() {
         rvRecent.adapter = recentAdapter
 
         browseAdapter = BrowseListAdapter(
-            executor = executor,
+            executor = imageExecutor,
             onExtClick = { ext -> openExtension(ext) },
             onSettingsClick = { ext -> openExtensionSettings(ext) },
             onUninstallClick = { ext -> uninstallExtension(ext) },
@@ -337,7 +343,7 @@ class MainActivity : AppCompatActivity() {
                 })
             }
         )
-        globalSearchAdapter = GlobalSearchAdapter(executor) { hit -> openSearchHit(hit) }
+        globalSearchAdapter = GlobalSearchAdapter(imageExecutor) { hit -> openSearchHit(hit) }
         rvBrowseTab.layoutManager = LinearLayoutManager(this)
         rvBrowseTab.adapter = browseAdapter
 
@@ -1032,7 +1038,11 @@ class MainActivity : AppCompatActivity() {
     private fun openHistoryItem(item: ReadingProgress, autoResume: Boolean) {
         val libEntry = LibraryStore.loadAll(this)[item.id]
         if (libEntry != null) {
-            openLibraryEntry(libEntry, autoResume = autoResume)
+            if (autoResume) {
+                quickPlayLibraryEntry(libEntry, autoShowHud = false)
+            } else {
+                openLibraryEntry(libEntry, autoResume = false)
+            }
             return
         }
         if (item.sourceId != -1L && item.mangaUrl.isNotBlank()) {
@@ -1179,6 +1189,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         libExtSearchRunnable?.let { mainHandler.removeCallbacks(it) }
         executor.shutdownNow()
+        imageExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -1333,9 +1344,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshCacheStatus() {
-        val bytes = ImageCache.cacheSizeBytes(this)
-        val mb = bytes / (1024.0 * 1024.0)
-        tvCacheStatus.text = "Image & page cache: %.1f MB".format(Locale.ENGLISH, mb)
+        val appCtx = applicationContext
+        executor.execute {
+            val bytes = ImageCache.cacheSizeBytes(appCtx)
+            val mb = bytes / (1024.0 * 1024.0)
+            runOnUiThread {
+                tvCacheStatus.text = "Image & page cache: %.1f MB".format(Locale.ENGLISH, mb)
+            }
+        }
     }
 
     private fun refreshAutoUpdateStatus() {
@@ -1572,6 +1588,7 @@ class MainActivity : AppCompatActivity() {
                 if (!thumb.isNullOrBlank()) {
                     val ctx = holder.itemView.context.applicationContext
                     executor.execute {
+                        if (holder.cover.tag != thumb) return@execute
                         val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
                         val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
                         val headers = runCatching { httpSrc?.headers }.getOrNull()
@@ -1633,7 +1650,7 @@ class MainActivity : AppCompatActivity() {
             val lib = libMap[item.id]
             holder.title.text = FuzzyMatcher.highlight(item.title, indices)
 
-            val chText = item.chapter.trim()
+            val chText = item.chapter.trim().replace(Regex("(\\d+)\\.0\\b"), "$1")
             val formattedCh = if (
                 chText.startsWith("ch", ignoreCase = true) ||
                 chText.startsWith("ep", ignoreCase = true) ||
@@ -1658,10 +1675,11 @@ class MainActivity : AppCompatActivity() {
                     val srcId = if (item.sourceId != -1L) item.sourceId else (lib?.sourceId ?: -1L)
                     val srcName = item.sourceName.ifBlank { lib?.sourceName.orEmpty() }
                     executor.execute {
+                        if (holder.cover.tag != thumb) return@execute
                         val httpSrc = ExtensionHost.getHttpSource(srcId, ctx, srcName)
                         val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
                         val headers = runCatching { httpSrc?.headers }.getOrNull()
-                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 180, client, headers)
+                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
                         holder.cover.post {
                             if (holder.cover.tag == thumb && bmp != null) holder.cover.setImageBitmap(bmp)
                         }
@@ -1720,6 +1738,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         private var rows: List<BrowseRow> = emptyList()
+        private val pkgIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
 
         fun submit(newRows: List<BrowseRow>) {
             rows = newRows
@@ -1753,16 +1772,18 @@ class MainActivity : AppCompatActivity() {
                         ext.versionName + repoTag,
                         if (ext.isNsfw) "18+" else null
                     ).joinToString(" · ")
-                    val icon = runCatching {
-                        h.itemView.context.packageManager.getApplicationIcon(ext.pkgName)
-                    }.getOrNull()
+                    val icon = pkgIconCache.getOrPut(ext.pkgName) {
+                        runCatching {
+                            h.itemView.context.packageManager.getApplicationIcon(ext.pkgName)
+                        }.getOrNull()
+                    }
                     h.icon.setImageDrawable(icon)
                     h.icon.tag = ext.pkgName
                     h.btnWeb.visibility = View.GONE
-                    val hasUpdate = row.repoMatch != null && row.repoMatch.versionCode > ext.versionCode
-                    if (hasUpdate && row.repoMatch != null) {
+                    val repoMatch = row.repoMatch
+                    if (repoMatch != null && repoMatch.versionCode > ext.versionCode) {
                         h.btnInstall.visibility = View.VISIBLE
-                        h.btnInstall.setOnClickListener { onInstallClick(row.repoMatch) }
+                        h.btnInstall.setOnClickListener { onInstallClick(repoMatch) }
                     } else {
                         h.btnInstall.visibility = View.GONE
                     }
@@ -1805,6 +1826,7 @@ class MainActivity : AppCompatActivity() {
                         if (item.iconUrl.isNotBlank()) {
                             val ctx = h.itemView.context.applicationContext
                             executor.execute {
+                                if (h.icon.tag != item.iconUrl) return@execute
                                 val bmp = ImageCache.loadCoverBitmap(ctx, item.iconUrl, 128)
                                 h.icon.post {
                                     if (h.icon.tag == item.iconUrl && bmp != null) {
@@ -1874,10 +1896,11 @@ class MainActivity : AppCompatActivity() {
                 if (!thumb.isNullOrBlank()) {
                     val ctx = holder.itemView.context.applicationContext
                     executor.execute {
+                        if (holder.cover.tag != thumb) return@execute
                         val httpSrc = ExtensionHost.getHttpSource(hit.sourceId, ctx, hit.sourceName)
                         val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
                         val headers = runCatching { httpSrc?.headers }.getOrNull()
-                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 180, client, headers)
+                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
                         holder.cover.post {
                             if (holder.cover.tag == thumb && bmp != null) holder.cover.setImageBitmap(bmp)
                         }

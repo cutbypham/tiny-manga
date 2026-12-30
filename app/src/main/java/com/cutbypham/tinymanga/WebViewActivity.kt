@@ -2,13 +2,16 @@ package com.cutbypham.tinymanga
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ProgressBar
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -23,6 +26,7 @@ class WebViewActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var etUrl: EditText
+    private lateinit var pbProgress: ProgressBar
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +35,7 @@ class WebViewActivity : AppCompatActivity() {
 
         etUrl = findViewById(R.id.etWebUrl)
         webView = findViewById(R.id.webView)
+        pbProgress = findViewById(R.id.pbWebProgress)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -47,13 +52,30 @@ class WebViewActivity : AppCompatActivity() {
                 if (url != null) {
                     etUrl.setText(url)
                 }
+                pbProgress.visibility = View.GONE
                 CookieManager.getInstance().flush()
             }
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress in 1..99) {
+                    pbProgress.visibility = View.VISIBLE
+                    pbProgress.progress = newProgress
+                } else {
+                    pbProgress.visibility = View.GONE
+                }
+            }
+        }
 
-        findViewById<Button>(R.id.btnWebGo).setOnClickListener {
-            loadEnteredUrl()
+        findViewById<ImageButton>(R.id.btnWebBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnWebReload).setOnClickListener {
+            val entered = etUrl.text?.toString()?.trim().orEmpty()
+            val current = webView.url.orEmpty()
+            if (entered.isNotEmpty() && entered != current) {
+                loadEnteredUrl()
+            } else {
+                webView.reload()
+            }
         }
         etUrl.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -63,6 +85,17 @@ class WebViewActivity : AppCompatActivity() {
                 false
             }
         }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         val initialUrl = intent.getStringExtra(EXTRA_URL)
         if (!initialUrl.isNullOrBlank()) {

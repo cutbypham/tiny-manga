@@ -35,6 +35,7 @@ class BrowseActivity : AppCompatActivity() {
     private var useLatest: Boolean = false
     private var currentPage: Int = 1
     private var hasNextPage: Boolean = false
+    @Volatile private var isLoadingPage: Boolean = false
     private val mangas = mutableListOf<SManga>()
 
     private lateinit var tvStatus: TextView
@@ -78,8 +79,18 @@ class BrowseActivity : AppCompatActivity() {
             })
         }
         adapter.setLibraryIds(LibraryStore.loadAll(this).keys)
-        rv.layoutManager = GridLayoutManager(this, 3)
+        val glm = GridLayoutManager(this, 3)
+        rv.layoutManager = glm
         rv.adapter = adapter
+        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0 || isLoadingPage || !hasNextPage) return
+                val lastVisible = glm.findLastVisibleItemPosition()
+                if (lastVisible >= mangas.size - 6) {
+                    loadPage(currentPage + 1, append = true)
+                }
+            }
+        })
 
         val btnSettings = findViewById<ImageButton>(R.id.btnBrowseSettings)
         btnSettings.visibility = if (source is eu.kanade.tachiyomi.source.ConfigurableSource) View.VISIBLE else View.GONE
@@ -136,6 +147,8 @@ class BrowseActivity : AppCompatActivity() {
 
     private fun loadPage(page: Int, append: Boolean) {
         val src = source ?: return
+        if (append && isLoadingPage) return
+        isLoadingPage = true
         tvStatus.text = when {
             currentQuery.isNotBlank() -> "Searching \"$currentQuery\" (p.$page)..."
             useLatest -> "Loading latest (p.$page)..."
@@ -155,12 +168,14 @@ class BrowseActivity : AppCompatActivity() {
                 }
             }
             runOnUiThread {
+                isLoadingPage = false
                 val mp = result.getOrNull()
                 if (mp == null) {
                     val err = result.exceptionOrNull()
                     android.util.Log.e("TinyMangaBrowse", "Browse failed for ${src.name}", err)
                     tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                     btnRetry.visibility = View.VISIBLE
+                    if (append && hasNextPage) btnLoadMore.visibility = View.VISIBLE
                     return@runOnUiThread
                 }
                 if (!append) mangas.clear()
@@ -169,7 +184,7 @@ class BrowseActivity : AppCompatActivity() {
                 hasNextPage = mp.hasNextPage
                 adapter.submit(mangas.toList())
                 tvStatus.text = "${mangas.size} title(s)"
-                btnLoadMore.visibility = if (hasNextPage) View.VISIBLE else View.GONE
+                btnLoadMore.visibility = View.GONE
 
                 if (!append && intent.getBooleanExtra("auto_open_first", false) && mp.mangas.isNotEmpty()) {
                     intent.removeExtra("auto_open_first")
@@ -241,22 +256,28 @@ class BrowseActivity : AppCompatActivity() {
             holder.unread.text = "SAVED"
             holder.playBtn.visibility = View.GONE
             holder.cover.alpha = if (inLib) 0.6f else 1.0f
-            holder.cover.setImageBitmap(null)
             val thumb = item.thumbnail_url
             holder.cover.tag = thumb
-            if (!thumb.isNullOrBlank()) {
-                val ctx = holder.itemView.context.applicationContext
-                executor.execute {
-                    val bmp = ImageCache.loadCoverBitmap(
-                        context = ctx,
-                        url = thumb,
-                        targetWidth = 320,
-                        client = client,
-                        headers = headers
-                    )
-                    holder.cover.post {
-                        if (holder.cover.tag == thumb && bmp != null) {
-                            holder.cover.setImageBitmap(bmp)
+            val memBmp = if (!thumb.isNullOrBlank()) ImageCache.getMemoryCover(thumb) else null
+            if (memBmp != null) {
+                holder.cover.setImageBitmap(memBmp)
+            } else {
+                holder.cover.setImageBitmap(null)
+                if (!thumb.isNullOrBlank()) {
+                    val ctx = holder.itemView.context.applicationContext
+                    executor.execute {
+                        if (holder.cover.tag != thumb) return@execute
+                        val bmp = ImageCache.loadCoverBitmap(
+                            context = ctx,
+                            url = thumb,
+                            targetWidth = 360,
+                            client = client,
+                            headers = headers
+                        )
+                        holder.cover.post {
+                            if (holder.cover.tag == thumb && bmp != null) {
+                                holder.cover.setImageBitmap(bmp)
+                            }
                         }
                     }
                 }

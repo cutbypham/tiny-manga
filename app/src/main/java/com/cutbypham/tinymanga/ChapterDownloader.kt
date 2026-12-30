@@ -56,10 +56,11 @@ object ChapterDownloader {
         }
     }
 
-    fun refreshDownloadedSet(context: Context, mangaTitle: String) {
+    fun refreshDownloadedSet(context: Context, mangaTitle: String): Boolean {
         val map = ConcurrentHashMap<String, Uri>()
         val safeManga = StorageManager.sanitizeSegment(mangaTitle)
         val normManga = mangaKey(mangaTitle)
+        val prevKeys = downloadedUriCache[normManga]?.keys?.toSet()
 
         val treeUri = StorageManager.getStorageTreeUri(context)
         if (treeUri != null) {
@@ -80,7 +81,9 @@ object ChapterDownloader {
             }
         }
 
+        val changed = if (prevKeys == null) map.isNotEmpty() else prevKeys != map.keys
         downloadedUriCache[normManga] = map
+        return changed
     }
 
     fun isDownloaded(context: Context, mangaTitle: String, chapterName: String): Boolean =

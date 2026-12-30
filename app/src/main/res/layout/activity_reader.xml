@@ -39,6 +39,9 @@
             android:layout_height="wrap_content"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="10dp"
+            android:layout_marginBottom="56dp"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center_horizontal"
             android:orientation="vertical">
 
@@ -111,7 +114,14 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:background="#F2000000"
+            android:clickable="true"
+            android:focusable="true"
             android:orientation="vertical">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#FF26262B" />
 
             <LinearLayout
                 android:id="@+id/hudTopBar"

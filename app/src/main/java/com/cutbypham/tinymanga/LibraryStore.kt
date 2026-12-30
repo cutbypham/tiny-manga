@@ -83,18 +83,21 @@ object LibraryStore {
 
     fun isFavorite(context: Context, id: String): Boolean = loadAll(context).containsKey(id)
 
+    @Synchronized
     fun upsert(context: Context, entry: LibraryEntry) {
         val map = loadAll(context).toMutableMap()
         map[entry.id] = entry
         writeAll(context, map)
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         val map = loadAll(context).toMutableMap()
         map.remove(id)
         writeAll(context, map)
     }
 
+    @Synchronized
     fun replaceAll(context: Context, map: Map<String, LibraryEntry>) {
         writeAll(context, map)
     }
@@ -122,6 +125,7 @@ object LibraryStore {
         )
     }
 
+    @Synchronized
     fun markChaptersRead(
         context: Context,
         seriesId: String,
@@ -164,6 +168,7 @@ object LibraryStore {
         writeAll(context, map)
     }
 
+    @Synchronized
     fun syncChapterStats(
         context: Context,
         seriesId: String,

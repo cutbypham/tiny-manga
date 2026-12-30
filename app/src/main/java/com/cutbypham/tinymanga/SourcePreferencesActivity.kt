@@ -1,7 +1,7 @@
 package com.cutbypham.tinymanga
 
 import android.os.Bundle
-import android.widget.Button
+import android.widget.ImageButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.PreferenceFragmentCompat
@@ -26,7 +26,7 @@ class SourcePreferencesActivity : AppCompatActivity() {
         val sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME) ?: "Extension Settings"
         findViewById<TextView>(R.id.tvPrefsTitle).text = sourceName
-        findViewById<Button>(R.id.btnPrefsBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnPrefsBack).setOnClickListener { finish() }
 
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()

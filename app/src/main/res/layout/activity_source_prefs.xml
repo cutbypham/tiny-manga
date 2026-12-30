@@ -9,23 +9,21 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_height="48dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <Button
+        <ImageButton
             android:id="@+id/btnPrefsBack"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="10dp"
-            android:background="@drawable/bg_btn"
-            android:minWidth="56dp"
-            android:paddingHorizontal="12dp"
-            android:text="Back"
-            android:textAllCaps="false"
-            android:textColor="#FFF4F4F5"
-            android:textSize="12sp" />
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_back"
+            android:tint="#FFFAFAFA" />
 
         <TextView
             android:id="@+id/tvPrefsTitle"
@@ -33,11 +31,20 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
             android:maxLines="1"
-            android:textColor="#FFF4F4F5"
-            android:textSize="18sp"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="4dp"
+        android:background="#FF1C1C1F" />
 
     <FrameLayout
         android:id="@+id/prefsContainer"

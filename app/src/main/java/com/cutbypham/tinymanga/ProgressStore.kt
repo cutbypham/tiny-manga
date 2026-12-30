@@ -95,6 +95,7 @@ object ProgressStore {
         }
     }
 
+    @Synchronized
     fun save(context: Context, entry: ReadingProgress) {
         val current = loadAll(context).toMutableMap()
         val existing = current[entry.id]
@@ -115,6 +116,7 @@ object ProgressStore {
         writeAll(context, current)
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         val current = loadAll(context).toMutableMap()
         if (current.remove(id) != null) {

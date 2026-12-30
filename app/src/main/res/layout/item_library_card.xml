@@ -4,7 +4,8 @@
     android:layout_height="wrap_content"
     android:layout_margin="3dp"
     android:background="@drawable/bg_card"
-    android:clipToOutline="true">
+    android:clipToOutline="true"
+    android:foreground="?android:attr/selectableItemBackground">
 
     <ImageView
         android:id="@+id/ivCardCover"
@@ -27,6 +28,8 @@
         android:layout_margin="5dp"
         android:background="@drawable/bg_badge"
         android:fontFamily="monospace"
+        android:gravity="center"
+        android:minWidth="20dp"
         android:paddingHorizontal="5dp"
         android:paddingVertical="2dp"
         android:textColor="#FF000000"

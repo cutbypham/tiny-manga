@@ -29,9 +29,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ReaderActivity : AppCompatActivity() {
 
@@ -110,7 +112,8 @@ class ReaderActivity : AppCompatActivity() {
         override fun sizeOf(key: Int, value: DecodedPage): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     private val pageHeights = SparseIntArray()
-    private val inFlightPrefetch = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val chapterGeneration = AtomicInteger(0)
+    private val inFlightDecodes = ConcurrentHashMap<Int, CompletableFuture<DecodedPage?>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -125,6 +128,7 @@ class ReaderActivity : AppCompatActivity() {
         setContentView(R.layout.activity_reader)
 
         rvPages = findViewById(R.id.rvPages)
+        rvPages.setItemViewCacheSize(3)
         hudOverlay = findViewById(R.id.hudOverlay)
         val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
         ViewCompat.setOnApplyWindowInsetsListener(hudOverlay) { _, insets ->
@@ -189,6 +193,12 @@ class ReaderActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener {
             val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
             val chapterRef = currentChapterUrl
+            val memoObj = lastOpenChapterMemo?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(raw)
+                        as? kotlinx.serialization.json.JsonObject
+                }.getOrNull()
+            }
             val targetUrl = when {
                 chapterRef.startsWith("http") -> chapterRef
                 httpSrc != null && chapterRef.isNotBlank() -> runCatching {
@@ -196,6 +206,7 @@ class ReaderActivity : AppCompatActivity() {
                         eu.kanade.tachiyomi.source.model.SChapter.create().apply {
                             url = chapterRef
                             name = chapterName
+                            if (memoObj != null) memo = memoObj
                         }
                     )
                 }.getOrNull()?.takeIf { it.startsWith("http") }
@@ -269,7 +280,23 @@ class ReaderActivity : AppCompatActivity() {
         rvPages.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
-                val pos = lm.findFirstVisibleItemPosition()
+                val total = source?.pageCount ?: 0
+                val pos = if (currentMode == ProgressStore.MODE_VERTICAL && total > 0 && !recyclerView.canScrollVertically(1)) {
+                    total - 1
+                } else if (currentMode == ProgressStore.MODE_VERTICAL) {
+                    val midY = recyclerView.height / 2
+                    var found = RecyclerView.NO_POSITION
+                    for (i in 0 until recyclerView.childCount) {
+                        val child = recyclerView.getChildAt(i)
+                        if (child != null && child.top <= midY && child.bottom >= midY) {
+                            found = recyclerView.getChildAdapterPosition(child)
+                            break
+                        }
+                    }
+                    if (found != RecyclerView.NO_POSITION) found else lm.findFirstVisibleItemPosition()
+                } else {
+                    lm.findFirstVisibleItemPosition()
+                }
                 if (pos != RecyclerView.NO_POSITION && pos != currentPage) {
                     currentPage = pos
                     updateHud()
@@ -318,15 +345,41 @@ class ReaderActivity : AppCompatActivity() {
         showMessage("Opening $chapterLabel...", allowRetry = false)
         source?.close()
         source = null
+        val gen = chapterGeneration.incrementAndGet()
+        inFlightDecodes.clear()
         pageCache.evictAll()
         pageHeights.clear()
-        inFlightPrefetch.clear()
         chapterName = chapterLabel
         currentChapterUrl = chapterUrl.orEmpty()
 
         decodeExecutor.execute {
+            var resolvedOfflineUri = uri
+            if (resolvedOfflineUri == null && isOnline && chapterLabel.isNotBlank()) {
+                resolvedOfflineUri = runCatching {
+                    ChapterDownloader.getChapterUri(applicationContext, mangaTitle, chapterLabel)
+                }.getOrNull()
+            }
             val loaded = runCatching {
-                if (isOnline) {
+                if (resolvedOfflineUri != null) {
+                    runCatching {
+                        ComicSourceLoader.open(this, resolvedOfflineUri, isTree)
+                    }.getOrElse { err ->
+                        if (isOnline && !chapterUrl.isNullOrBlank()) {
+                            val httpSource = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
+                                ?: throw err
+                            OnlineComicSource(
+                                appContext = applicationContext,
+                                source = httpSource,
+                                title = mangaTitle,
+                                chapterUrl = chapterUrl,
+                                chapterName = chapterLabel,
+                                chapterMemoJson = chapterMemo
+                            )
+                        } else {
+                            throw err
+                        }
+                    }
+                } else if (isOnline) {
                     val httpSource = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
                         ?: error("Extension source unavailable")
                     OnlineComicSource(
@@ -338,10 +391,14 @@ class ReaderActivity : AppCompatActivity() {
                         chapterMemoJson = chapterMemo
                     )
                 } else {
-                    ComicSourceLoader.open(this, uri!!, isTree)
+                    error("Missing file URI")
                 }
             }
             runOnUiThread {
+                if (chapterGeneration.get() != gen) {
+                    loaded.getOrNull()?.close()
+                    return@runOnUiThread
+                }
                 val comic = loaded.getOrNull()
                 if (comic == null || comic.pageCount == 0) {
                     val err = loaded.exceptionOrNull()
@@ -358,14 +415,19 @@ class ReaderActivity : AppCompatActivity() {
                 seriesId = ProgressStore.normalizeId(seriesTitle)
                 Log.i(
                     "TinyMangaPerf",
-                    "ReaderPageList: ${SystemClock.elapsedRealtime() - openStartMs}ms (${comic.pageCount} pages, cached=${(comic as? OnlineComicSource)?.pageListFromCache})"
+                    "ReaderPageList: ${SystemClock.elapsedRealtime() - openStartMs}ms (${comic.pageCount} pages, offline=${resolvedOfflineUri != null && comic !is OnlineComicSource}, cached=${(comic as? OnlineComicSource)?.pageListFromCache})"
                 )
 
                 val saved = ProgressStore.loadAll(this)[seriesId]
                 val sameChapter = saved != null &&
                     ProgressStore.normalizeId(saved.chapter) == ProgressStore.normalizeId(chapterName)
+                val initialExtra = if (intent.hasExtra(EXTRA_INITIAL_PAGE)) {
+                    val v = intent.getIntExtra(EXTRA_INITIAL_PAGE, 0)
+                    intent.removeExtra(EXTRA_INITIAL_PAGE)
+                    v
+                } else null
                 currentPage = when {
-                    intent.hasExtra(EXTRA_INITIAL_PAGE) -> intent.getIntExtra(EXTRA_INITIAL_PAGE, 0)
+                    initialExtra != null -> initialExtra
                     sameChapter -> saved!!.page
                     else -> 0
                 }.coerceIn(0, (comic.pageCount - 1).coerceAtLeast(0))
@@ -386,7 +448,8 @@ class ReaderActivity : AppCompatActivity() {
                 pageAdapter = PageAdapter(
                     source = comic,
                     targetWidth = screenWidth,
-                    minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360)
+                    minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360),
+                    generation = gen
                 )
                 rvPages.adapter = pageAdapter
                 applyLayoutMode()
@@ -405,7 +468,7 @@ class ReaderActivity : AppCompatActivity() {
         val nextIdx = chapterIndex + delta
         if (nextIdx !in chapterUrls.indices) return
         // If advancing forward (delta < 0), mark the chapter just finished as read
-        if (delta < 0 && lastOpenIsOnline && currentChapterUrl.isNotBlank() && !markedCurrentRead) {
+        if (delta < 0 && currentChapterUrl.isNotBlank() && !markedCurrentRead) {
             markedCurrentRead = true
             LibraryStore.markChapterRead(
                 context = this,
@@ -441,7 +504,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun checkAndMarkChapterCompleted() {
-        if (!lastOpenIsOnline || currentChapterUrl.isBlank() || markedCurrentRead) return
+        if (currentChapterUrl.isBlank() || markedCurrentRead) return
         val total = source?.pageCount ?: return
         if (total <= 0) return
         val lm = rvPages.layoutManager as? LinearLayoutManager ?: return
@@ -485,6 +548,8 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        chapterGeneration.incrementAndGet()
+        inFlightDecodes.clear()
         decodeExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
         pageCache.evictAll()
@@ -514,15 +579,37 @@ class ReaderActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         return when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                stepPage(1)
+                if (currentMode == ProgressStore.MODE_VERTICAL) {
+                    val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
+                    if (!rvPages.canScrollVertically(1) && chapterUrls.isNotEmpty() && chapterIndex > 0) {
+                        openAdjacentChapter(-1)
+                    } else {
+                        rvPages.smoothScrollBy(0, stepPx)
+                    }
+                } else {
+                    stepPage(1)
+                }
                 true
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
-                stepPage(-1)
+                if (currentMode == ProgressStore.MODE_VERTICAL) {
+                    val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
+                    rvPages.smoothScrollBy(0, -stepPx)
+                } else {
+                    stepPage(-1)
+                }
                 true
             }
             else -> super.onKeyDown(keyCode, event)
         }
+    }
+
+    private fun isAnyPageZoomed(): Boolean {
+        for (i in 0 until rvPages.childCount) {
+            val child = rvPages.getChildAt(i) as? ZoomableImageView ?: continue
+            if (child.isZoomed) return true
+        }
+        return false
     }
 
     private fun handleTapZone(zone: Int) {
@@ -530,6 +617,7 @@ class ReaderActivity : AppCompatActivity() {
             toggleHud()
             return
         }
+        if (isAnyPageZoomed()) return
         if (currentMode == ProgressStore.MODE_VERTICAL) {
             val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
             if (zone < 0) {
@@ -558,6 +646,7 @@ class ReaderActivity : AppCompatActivity() {
             rvPages.scrollToPosition(target)
             updateHud()
             persistProgress()
+            checkAndMarkChapterCompleted()
         } else if (delta > 0 && chapterUrls.isNotEmpty() && chapterIndex > 0) {
             // Newest-first list: stepping past last page advances to the newer chapter (index - 1)
             openAdjacentChapter(-1)
@@ -568,7 +657,18 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun toggleHud() {
         val show = hudOverlay.visibility != View.VISIBLE
-        hudOverlay.visibility = if (show) View.VISIBLE else View.GONE
+        hudOverlay.animate().cancel()
+        if (show) {
+            hudOverlay.alpha = 0f
+            hudOverlay.visibility = View.VISIBLE
+            hudOverlay.animate().alpha(1f).setDuration(140L).start()
+        } else {
+            hudOverlay.animate().alpha(0f).setDuration(140L).withEndAction {
+                hudOverlay.visibility = View.GONE
+                hudOverlay.alpha = 1f
+                updateHud()
+            }.start()
+        }
         updateHud()
     }
 
@@ -593,9 +693,11 @@ class ReaderActivity : AppCompatActivity() {
         verticalScrubber.max = (total - 1).coerceAtLeast(0)
         verticalScrubber.progress = currentPage.coerceIn(0, verticalScrubber.max)
         val isVert = currentMode != ProgressStore.MODE_LTR
-        btnModeVertical.setTextColor(if (isVert) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt())
+        btnModeVertical.setBackgroundResource(if (isVert) R.drawable.bg_btn_primary else R.drawable.bg_btn)
+        btnModeVertical.setTextColor(if (isVert) 0xFF000000.toInt() else 0xFF71717A.toInt())
         btnModeVertical.setTypeface(null, if (isVert) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        btnModePaged.setTextColor(if (!isVert) 0xFFFFFFFF.toInt() else 0xFF71717A.toInt())
+        btnModePaged.setBackgroundResource(if (!isVert) R.drawable.bg_btn_primary else R.drawable.bg_btn)
+        btnModePaged.setTextColor(if (!isVert) 0xFF000000.toInt() else 0xFF71717A.toInt())
         btnModePaged.setTypeface(null, if (!isVert) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
 
@@ -631,16 +733,50 @@ class ReaderActivity : AppCompatActivity() {
     private inner class PageAdapter(
         private val source: ComicSource,
         private val targetWidth: Int,
-        private val minPlaceholderHeight: Int
+        private val minPlaceholderHeight: Int,
+        private val generation: Int
     ) : RecyclerView.Adapter<PageAdapter.PageVH>() {
 
         private var isVertical: Boolean = true
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long = position.toLong()
 
         fun setVertical(vertical: Boolean) {
             if (isVertical != vertical) {
                 isVertical = vertical
                 notifyDataSetChanged()
             }
+        }
+
+        private fun getOrDecodeAsync(position: Int, prefetch: Boolean): CompletableFuture<DecodedPage?> {
+            val cached = pageCache.get(position)
+            if (cached != null && cached.isValid) {
+                return CompletableFuture.completedFuture(cached)
+            }
+            inFlightDecodes[position]?.let { return it }
+            val created = CompletableFuture<DecodedPage?>()
+            val existing = inFlightDecodes.putIfAbsent(position, created)
+            if (existing != null) return existing
+            val pool = if (prefetch) prefetchExecutor else decodeExecutor
+            pool.execute {
+                var decoded: DecodedPage? = null
+                try {
+                    if (chapterGeneration.get() == generation) {
+                        decoded = PageDecoder.decode(source, position, targetWidth)
+                        if (decoded != null && chapterGeneration.get() == generation) {
+                            pageCache.put(position, decoded)
+                        }
+                    }
+                } finally {
+                    inFlightDecodes.remove(position, created)
+                    created.complete(decoded)
+                }
+            }
+            return created
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
@@ -662,7 +798,6 @@ class ReaderActivity : AppCompatActivity() {
                 0
             }
             holder.imageView.tag = position
-            holder.pending?.cancel(true)
 
             val cached = pageCache.get(position)
             if (cached != null && cached.isValid) {
@@ -679,13 +814,10 @@ class ReaderActivity : AppCompatActivity() {
             }
 
             holder.imageView.setPage(null, isVertical)
-            holder.pending = decodeExecutor.submit {
-                val decoded = PageDecoder.decode(source, position, targetWidth)
-                if (decoded != null) {
-                    pageCache.put(position, decoded)
-                }
+            getOrDecodeAsync(position, prefetch = false).whenComplete { decoded, _ ->
+                if (chapterGeneration.get() != generation) return@whenComplete
                 holder.imageView.post {
-                    if (holder.imageView.tag == position && decoded != null && decoded.isValid) {
+                    if (holder.imageView.tag == position && chapterGeneration.get() == generation && decoded != null && decoded.isValid) {
                         if (isVertical && decoded.totalWidth > 0) {
                             val estH = (decoded.totalHeight.toLong() * targetWidth / decoded.totalWidth).toInt()
                             if (estH > 0) {
@@ -708,15 +840,8 @@ class ReaderActivity : AppCompatActivity() {
 
         private fun schedulePrefetch(position: Int) {
             val next = position + 1
-            if (next < source.pageCount && pageCache.get(next) == null && inFlightPrefetch.add(next)) {
-                prefetchExecutor.execute {
-                    try {
-                        val decoded = PageDecoder.decode(source, next, targetWidth)
-                        if (decoded != null) pageCache.put(next, decoded)
-                    } finally {
-                        inFlightPrefetch.remove(next)
-                    }
-                }
+            if (next < source.pageCount && pageCache.get(next) == null) {
+                getOrDecodeAsync(next, prefetch = true)
             }
             val online = source as? OnlineComicSource ?: return
             prefetchExecutor.execute {
@@ -726,15 +851,12 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         override fun onViewRecycled(holder: PageVH) {
-            holder.pending?.cancel(true)
-            holder.pending = null
+            holder.imageView.tag = null
             holder.imageView.setPage(null, isVertical)
         }
 
         override fun getItemCount(): Int = source.pageCount
 
-        inner class PageVH(val imageView: ZoomableImageView) : RecyclerView.ViewHolder(imageView) {
-            var pending: Future<*>? = null
-        }
+        inner class PageVH(val imageView: ZoomableImageView) : RecyclerView.ViewHolder(imageView)
     }
 }

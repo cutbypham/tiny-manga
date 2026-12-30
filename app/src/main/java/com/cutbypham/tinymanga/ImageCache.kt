@@ -38,7 +38,10 @@ object ImageCache {
     fun getBytes(context: Context, bucket: String, url: String): ByteArray? {
         val file = keyFile(context, bucket, url)
         if (!file.exists() || file.length() == 0L) return null
-        file.setLastModified(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (now - file.lastModified() > 3_600_000L) {
+            file.setLastModified(now)
+        }
         return runCatching { file.readBytes() }.getOrNull()
     }
 
@@ -86,7 +89,7 @@ object ImageCache {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0) return null
 
-        val decodeTarget = maxOf(targetWidth, 480)
+        val decodeTarget = targetWidth.coerceAtLeast(96)
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
         val opts = BitmapFactory.Options().apply {
@@ -99,9 +102,15 @@ object ImageCache {
     }
 
     fun cacheSizeBytes(context: Context): Long {
-        val root = File(context.cacheDir, "img_cache")
-        if (!root.exists()) return 0L
-        return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val dirs = listOf("img_cache", "chapter_cache", "pagelist_cache")
+        var total = 0L
+        for (name in dirs) {
+            val root = File(context.cacheDir, name)
+            if (root.exists()) {
+                total += root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+        }
+        return total
     }
 
     fun clearAll(context: Context) {
