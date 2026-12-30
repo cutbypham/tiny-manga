@@ -16,6 +16,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -47,6 +48,14 @@ class MangaDetailActivity : AppCompatActivity() {
     private var openStartMs: Long = 0L
 
     private lateinit var adapter: ChapterAdapter
+    private lateinit var detailNormalBar: LinearLayout
+    private lateinit var detailSelectionBar: LinearLayout
+    private lateinit var tvSelCount: TextView
+    private lateinit var detailActionBar: LinearLayout
+    private lateinit var btnBatchDelete: Button
+    private val selectedChapterUrls = linkedSetOf<String>()
+    private var lastSelectedPos: Int = -1
+    private var demoSelectApplied = false
     private var sourceId: Long = -1L
     private var sourceName: String = ""
     private var mangaUrl: String = ""
@@ -102,6 +111,54 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (memo == null) memo = JsonObject(emptyMap())
             }
 
+        detailNormalBar = findViewById(R.id.detailNormalBar)
+        detailSelectionBar = findViewById(R.id.detailSelectionBar)
+        tvSelCount = findViewById(R.id.tvSelCount)
+        detailActionBar = findViewById(R.id.detailActionBar)
+        btnBatchDelete = findViewById(R.id.btnBatchDelete)
+
+        findViewById<ImageButton>(R.id.btnSelClose).setOnClickListener { clearSelection() }
+        findViewById<Button>(R.id.btnSelAll).setOnClickListener {
+            selectedChapterUrls.clear()
+            displayedChapters().forEach { selectedChapterUrls.add(it.url) }
+            updateSelectionUi()
+        }
+        findViewById<Button>(R.id.btnSelInvert).setOnClickListener {
+            val disp = displayedChapters()
+            val next = linkedSetOf<String>()
+            for (ch in disp) {
+                if (ch.url !in selectedChapterUrls) next.add(ch.url)
+            }
+            selectedChapterUrls.clear()
+            selectedChapterUrls.addAll(next)
+            updateSelectionUi()
+        }
+        findViewById<Button>(R.id.btnSelBelow).setOnClickListener {
+            val disp = displayedChapters()
+            if (disp.isEmpty()) return@setOnClickListener
+            val startIdx = disp.indexOfLast { it.url in selectedChapterUrls }
+                .takeIf { it >= 0 } ?: lastSelectedPos.coerceIn(0, disp.lastIndex)
+            for (i in startIdx..disp.lastIndex) {
+                selectedChapterUrls.add(disp[i].url)
+            }
+            updateSelectionUi()
+        }
+        findViewById<Button>(R.id.btnBatchRead).setOnClickListener { batchMarkRead(true) }
+        findViewById<Button>(R.id.btnBatchUnread).setOnClickListener { batchMarkRead(false) }
+        findViewById<Button>(R.id.btnBatchDownload).setOnClickListener { batchDownloadSelected() }
+        btnBatchDelete.setOnClickListener { batchDeleteSelected() }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (selectedChapterUrls.isNotEmpty()) {
+                    clearSelection()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
         findViewById<ImageButton>(R.id.btnDetailBack).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.btnDetailRefresh).setOnClickListener { loadChapters(silentRefresh = false) }
         findViewById<ImageButton>(R.id.btnDetailMore).setOnClickListener {
@@ -137,8 +194,15 @@ class MangaDetailActivity : AppCompatActivity() {
             bindHeader = { vh -> bindHeaderView(vh) },
             isDownloaded = { ch -> ChapterDownloader.isDownloaded(this, mangaTitle, ch.name) },
             isRead = { ch -> isChapterRead(ch) },
-            onClick = { ch, idx -> openChapter(ch, idx) },
-            onLongClick = { ch -> showChapterMenu(ch) }
+            isSelected = { ch -> ch.url in selectedChapterUrls },
+            onClick = { ch, idx ->
+                if (selectedChapterUrls.isNotEmpty()) {
+                    toggleChapterSelection(ch, idx)
+                } else {
+                    openChapter(ch, idx)
+                }
+            },
+            onLongClick = { ch, idx -> onChapterLongPress(ch, idx) }
         )
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
@@ -468,13 +532,162 @@ class MangaDetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun displayedChapters(): List<SChapter> =
+        if (sortReversed) loadedChapters.reversed() else loadedChapters
+
+    private fun clearSelection() {
+        selectedChapterUrls.clear()
+        lastSelectedPos = -1
+        updateSelectionUi()
+    }
+
+    private fun toggleChapterSelection(ch: SChapter, pos: Int) {
+        if (!selectedChapterUrls.remove(ch.url)) {
+            selectedChapterUrls.add(ch.url)
+        }
+        lastSelectedPos = pos
+        updateSelectionUi()
+    }
+
+    private fun onChapterLongPress(ch: SChapter, pos: Int) {
+        val disp = displayedChapters()
+        if (selectedChapterUrls.isEmpty()) {
+            selectedChapterUrls.add(ch.url)
+            lastSelectedPos = pos
+        } else if (lastSelectedPos in disp.indices && pos in disp.indices) {
+            val from = minOf(lastSelectedPos, pos)
+            val to = maxOf(lastSelectedPos, pos)
+            for (i in from..to) {
+                selectedChapterUrls.add(disp[i].url)
+            }
+            lastSelectedPos = pos
+        } else {
+            toggleChapterSelection(ch, pos)
+            return
+        }
+        updateSelectionUi()
+    }
+
+    private fun updateSelectionUi() {
+        val count = selectedChapterUrls.size
+        val selecting = count > 0
+        detailNormalBar.visibility = if (selecting) View.GONE else View.VISIBLE
+        detailSelectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        detailActionBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        if (selecting) {
+            tvSelCount.text = "$count SELECTED"
+            val anyDownloaded = loadedChapters.any {
+                it.url in selectedChapterUrls && ChapterDownloader.isDownloaded(this, mangaTitle, it.name)
+            }
+            btnBatchDelete.alpha = if (anyDownloaded) 1.0f else 0.35f
+            btnBatchDelete.isEnabled = anyDownloaded
+        }
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun batchMarkRead(read: Boolean) {
+        val targets = loadedChapters.filter { it.url in selectedChapterUrls }
+        if (targets.isEmpty()) return
+        val pairs = targets.map { it.url to it.name }
+        val nums = targets.map { it.chapter_number }
+        targets.forEach { ch ->
+            val canon = SourceChapterFetcher.canonicalChapterKey(ch.name, ch.chapter_number)
+            val norm = ProgressStore.normalizeId(ch.name)
+            if (read) {
+                readUrls.add(ch.url)
+                readKeys.add(canon)
+                readKeys.add(norm)
+            } else {
+                readUrls.remove(ch.url)
+                readKeys.remove(canon)
+                readKeys.remove(norm)
+            }
+        }
+        val unreadNow = loadedChapters.count { !isChapterRead(it) }
+        LibraryStore.markChaptersRead(
+            context = this,
+            seriesId = seriesId,
+            chapters = pairs,
+            read = read,
+            chapterNumbers = nums,
+            exactKnownChapters = loadedChapters.size,
+            exactUnreadCount = unreadNow
+        )
+        clearSelection()
+        refreshChapterUi()
+        Toast.makeText(
+            this,
+            "Marked ${targets.size} chapter(s) ${if (read) "read" else "unread"}",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun batchDownloadSelected() {
+        val httpSrc = source as? HttpSource
+        if (httpSrc == null) {
+            Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targets = displayedChapters().filter {
+            it.url in selectedChapterUrls && !ChapterDownloader.isDownloaded(this, mangaTitle, it.name)
+        }
+        clearSelection()
+        if (targets.isEmpty()) {
+            Toast.makeText(this, "Selected chapters already downloaded", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "Downloading ${targets.size} chapter(s)...", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            var okCount = 0
+            targets.forEachIndexed { idx, ch ->
+                val res = ChapterDownloader.download(this, httpSrc, mangaTitle, ch) { done, pages ->
+                    runOnUiThread {
+                        statusText = "Downloading ${idx + 1}/${targets.size}: ${ch.name} ($done/$pages)"
+                        adapter.notifyItemChanged(0)
+                    }
+                }
+                if (res.isSuccess) okCount++
+            }
+            runOnUiThread {
+                refreshChapterUi()
+                Toast.makeText(this, "Downloaded $okCount/${targets.size} chapter(s)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun batchDeleteSelected() {
+        val targets = loadedChapters.filter {
+            it.url in selectedChapterUrls && ChapterDownloader.isDownloaded(this, mangaTitle, it.name)
+        }
+        clearSelection()
+        if (targets.isEmpty()) return
+        executor.execute {
+            var delCount = 0
+            targets.forEach { ch ->
+                if (ChapterDownloader.delete(this, mangaTitle, ch.name)) delCount++
+            }
+            runOnUiThread {
+                adapter.notifyDataSetChanged()
+                Toast.makeText(this, "Deleted $delCount offline copy(s)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun refreshChapterUi() {
         val unreadNow = loadedChapters.count { !isChapterRead(it) }
         val dupRemoved = (lastRawCount - loadedChapters.size).coerceAtLeast(0)
         val dupNote = if (dupRemoved > 0) " (-$dupRemoved dup)" else ""
         statusText = "${loadedChapters.size} chapters$dupNote · $unreadNow unread"
         showRetry = false
-        adapter.submit(if (sortReversed) loadedChapters.reversed() else loadedChapters)
+        val disp = displayedChapters()
+        adapter.submit(disp)
+        if (!demoSelectApplied && intent.getBooleanExtra("auto_select_demo", false) && disp.isNotEmpty()) {
+            demoSelectApplied = true
+            selectedChapterUrls.clear()
+            disp.take(3).forEach { selectedChapterUrls.add(it.url) }
+            lastSelectedPos = (disp.take(3).size - 1).coerceAtLeast(0)
+            updateSelectionUi()
+        }
     }
 
     private fun openChapter(ch: SChapter, idx: Int, autoShowHud: Boolean = false) {
@@ -629,8 +842,9 @@ class MangaDetailActivity : AppCompatActivity() {
         private val bindHeader: (HeaderVH) -> Unit,
         private val isDownloaded: (SChapter) -> Boolean,
         private val isRead: (SChapter) -> Boolean,
+        private val isSelected: (SChapter) -> Boolean,
         private val onClick: (SChapter, Int) -> Unit,
-        private val onLongClick: (SChapter) -> Unit
+        private val onLongClick: (SChapter, Int) -> Unit
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         companion object {
@@ -668,15 +882,29 @@ class MangaDetailActivity : AppCompatActivity() {
             val chPos = position - 1
             val item = items[chPos]
             val read = isRead(item)
+            val selected = isSelected(item)
             val downloaded = isDownloaded(item)
 
-            chHolder.itemView.alpha = if (read) 0.36f else 1.0f
+            if (selected) {
+                chHolder.itemView.setBackgroundColor(0xFF1A1A1D.toInt())
+                chHolder.itemView.alpha = 1.0f
+            } else {
+                val tv = android.util.TypedValue()
+                chHolder.itemView.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                chHolder.itemView.setBackgroundResource(tv.resourceId)
+                chHolder.itemView.alpha = if (read) 0.36f else 1.0f
+            }
             val labelText = buildString {
-                if (!read) append("● ")
+                if (selected) append("✓ ")
+                else if (!read) append("● ")
                 append(item.name)
                 if (downloaded) append("  ↓")
             }
-            if (!read) {
+            if (selected) {
+                chHolder.title.text = labelText
+                chHolder.title.setTextColor(0xFFFFFFFF.toInt())
+                chHolder.title.setTypeface(null, Typeface.BOLD)
+            } else if (!read) {
                 val sp = android.text.SpannableString(labelText)
                 sp.setSpan(
                     android.text.style.ForegroundColorSpan(0xFFFFFFFF.toInt()),
@@ -685,13 +913,13 @@ class MangaDetailActivity : AppCompatActivity() {
                     android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 chHolder.title.text = sp
+                chHolder.title.setTextColor(0xFFFAFAFA.toInt())
+                chHolder.title.setTypeface(null, Typeface.BOLD)
             } else {
                 chHolder.title.text = labelText
+                chHolder.title.setTextColor(0xFF71717A.toInt())
+                chHolder.title.setTypeface(null, Typeface.NORMAL)
             }
-            chHolder.title.setTextColor(
-                if (read) 0xFF71717A.toInt() else 0xFFFAFAFA.toInt()
-            )
-            chHolder.title.setTypeface(null, if (!read) Typeface.BOLD else Typeface.NORMAL)
 
             val dateStr = if (item.date_upload > 0L) {
                 runCatching {
@@ -703,10 +931,10 @@ class MangaDetailActivity : AppCompatActivity() {
                 dateStr.ifBlank { null },
                 item.scanlator?.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
-            chHolder.meta.setTextColor(if (read) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
+            chHolder.meta.setTextColor(if (read && !selected) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
             chHolder.itemView.setOnClickListener { onClick(item, chPos) }
             chHolder.itemView.setOnLongClickListener {
-                onLongClick(item)
+                onLongClick(item, chPos)
                 true
             }
         }

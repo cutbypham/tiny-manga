@@ -52,10 +52,19 @@ object LibraryUpdater {
         context: Context,
         onProgress: ((done: Int, total: Int) -> Unit)? = null
     ): UpdateSummary {
+        val entries = LibraryStore.loadAll(context.applicationContext).values.toList()
+        return updateEntriesBlocking(context, entries, recordTimestamp = true, onProgress = onProgress)
+    }
+
+    fun updateEntriesBlocking(
+        context: Context,
+        entries: List<LibraryEntry>,
+        recordTimestamp: Boolean = false,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): UpdateSummary {
         val appCtx = context.applicationContext
-        val entries = LibraryStore.loadAll(appCtx).values.toList()
         if (entries.isEmpty()) {
-            recordAutoUpdateNow(appCtx)
+            if (recordTimestamp) recordAutoUpdateNow(appCtx)
             return UpdateSummary(0, 0, 0)
         }
         ExtensionHost.listInstalled(appCtx)

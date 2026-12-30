@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -96,6 +97,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ivTabHistory: ImageView
     private lateinit var ivTabBrowse: ImageView
     private lateinit var ivTabMore: ImageView
+    private lateinit var mainTopBar: LinearLayout
+    private lateinit var libSelectionBar: LinearLayout
+    private lateinit var tvLibSelCount: TextView
+    private lateinit var mainBottomNav: LinearLayout
+    private lateinit var libSelectionActions: LinearLayout
+    private val selectedLibraryIds = linkedSetOf<String>()
+    private var lastLibSelectedPos: Int = -1
+    private var displayedLibraryEntries: List<LibraryEntry> = emptyList()
 
     private lateinit var libraryAdapter: LibraryAdapter
     private lateinit var libExtAdapter: GlobalSearchAdapter
@@ -218,12 +227,79 @@ class MainActivity : AppCompatActivity() {
         ivTabHistory = findViewById(R.id.ivTabHistory)
         ivTabBrowse = findViewById(R.id.ivTabBrowse)
         ivTabMore = findViewById(R.id.ivTabMore)
+        mainTopBar = findViewById(R.id.mainTopBar)
+        libSelectionBar = findViewById(R.id.libSelectionBar)
+        tvLibSelCount = findViewById(R.id.tvLibSelCount)
+        mainBottomNav = findViewById(R.id.mainBottomNav)
+        libSelectionActions = findViewById(R.id.libSelectionActions)
+
+        findViewById<ImageButton>(R.id.btnLibSelClose).setOnClickListener {
+            selectedLibraryIds.clear()
+            lastLibSelectedPos = -1
+            refreshUi()
+        }
+        findViewById<Button>(R.id.btnLibSelAll).setOnClickListener {
+            selectedLibraryIds.clear()
+            displayedLibraryEntries.forEach { selectedLibraryIds.add(it.id) }
+            refreshUi()
+        }
+        findViewById<Button>(R.id.btnLibSelInvert).setOnClickListener {
+            val next = linkedSetOf<String>()
+            displayedLibraryEntries.forEach { if (it.id !in selectedLibraryIds) next.add(it.id) }
+            selectedLibraryIds.clear()
+            selectedLibraryIds.addAll(next)
+            refreshUi()
+        }
+        findViewById<Button>(R.id.btnLibBatchUpdate).setOnClickListener { batchUpdateSelectedLibrary() }
+        findViewById<Button>(R.id.btnLibBatchRead).setOnClickListener { batchMarkSelectedLibraryRead() }
+        findViewById<Button>(R.id.btnLibBatchRemove).setOnClickListener { batchRemoveSelectedLibrary() }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    selectedLibraryIds.isNotEmpty() -> {
+                        selectedLibraryIds.clear()
+                        lastLibSelectedPos = -1
+                        refreshUi()
+                    }
+                    searchOpen -> btnHeaderSearch.performClick()
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
 
         libraryAdapter = LibraryAdapter(
             executor = executor,
-            onClick = { entry -> openLibraryEntry(entry) },
+            isSelecting = { selectedLibraryIds.isNotEmpty() },
+            isSelected = { entry -> entry.id in selectedLibraryIds },
+            onClick = { entry, pos ->
+                if (selectedLibraryIds.isNotEmpty()) {
+                    if (!selectedLibraryIds.remove(entry.id)) selectedLibraryIds.add(entry.id)
+                    lastLibSelectedPos = pos
+                    refreshUi()
+                } else {
+                    openLibraryEntry(entry)
+                }
+            },
             onPlayClick = { entry -> quickPlayLibraryEntry(entry, autoShowHud = false) },
-            onLongClick = { entry -> showLibraryMenu(entry) }
+            onLongClick = { entry, pos ->
+                if (selectedLibraryIds.isEmpty()) {
+                    selectedLibraryIds.add(entry.id)
+                    lastLibSelectedPos = pos
+                } else if (lastLibSelectedPos in displayedLibraryEntries.indices && pos in displayedLibraryEntries.indices) {
+                    val from = minOf(lastLibSelectedPos, pos)
+                    val to = maxOf(lastLibSelectedPos, pos)
+                    for (i in from..to) selectedLibraryIds.add(displayedLibraryEntries[i].id)
+                    lastLibSelectedPos = pos
+                } else {
+                    if (!selectedLibraryIds.remove(entry.id)) selectedLibraryIds.add(entry.id)
+                    lastLibSelectedPos = pos
+                }
+                refreshUi()
+            }
         )
         rvLibrary.layoutManager = GridLayoutManager(this, 2)
         rvLibrary.adapter = libraryAdapter
@@ -430,6 +506,17 @@ class MainActivity : AppCompatActivity() {
             val pending = AppUpdateChecker.pendingRelease
             if (pending != null) showAppUpdateDialog(pending)
             else checkAppUpdateInteractive()
+            return
+        }
+
+        if (intent.getBooleanExtra("auto_lib_select_demo", false)) {
+            intent.removeExtra("auto_lib_select_demo")
+            val entries = LibraryStore.loadAll(this).values
+                .sortedWith(compareBy<LibraryEntry> { if (it.unreadCount > 0) 0 else 1 }.thenBy { if (it.unreadCount > 0) it.unreadCount else Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+            selectedLibraryIds.clear()
+            entries.take(2).forEach { selectedLibraryIds.add(it.id) }
+            lastLibSelectedPos = (entries.take(2).size - 1).coerceAtLeast(0)
+            refreshUi()
             return
         }
 
@@ -873,6 +960,75 @@ class MainActivity : AppCompatActivity() {
         openLibraryEntry(entry, autoResume = true, autoShowHud = autoShowHud)
     }
 
+    private fun batchUpdateSelectedLibrary() {
+        val lib = LibraryStore.loadAll(this)
+        val targets = selectedLibraryIds.mapNotNull { lib[it] }
+        selectedLibraryIds.clear()
+        lastLibSelectedPos = -1
+        refreshUi()
+        if (targets.isEmpty() || isUpdatingLibrary) return
+        isUpdatingLibrary = true
+        tvUpdateBanner.visibility = View.VISIBLE
+        tvUpdateBanner.text = "Updating ${targets.size} selected: 0/${targets.size}..."
+        executor.execute {
+            val summary = LibraryUpdater.updateEntriesBlocking(applicationContext, targets) { done, count ->
+                runOnUiThread { tvUpdateBanner.text = "Updating ${targets.size} selected: $done/$count..." }
+            }
+            isUpdatingLibrary = false
+            runOnUiThread {
+                tvUpdateBanner.visibility = View.GONE
+                refreshUi()
+                Toast.makeText(
+                    this,
+                    if (summary.foundNew > 0) "Found ${summary.foundNew} new chapter(s)" else "All caught up",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun batchMarkSelectedLibraryRead() {
+        val lib = LibraryStore.loadAll(this)
+        val targets = selectedLibraryIds.mapNotNull { lib[it] }
+        targets.forEach { entry ->
+            val cached = ChapterCache.load(this, entry.sourceId, entry.mangaUrl)
+            if (cached != null && cached.chapters.isNotEmpty()) {
+                LibraryStore.markChaptersRead(
+                    context = this,
+                    seriesId = entry.id,
+                    chapters = cached.chapters.map { it.url to it.name },
+                    read = true,
+                    chapterNumbers = cached.chapters.map { it.chapter_number },
+                    exactKnownChapters = cached.chapters.size,
+                    exactUnreadCount = 0
+                )
+            } else {
+                LibraryStore.upsert(this, entry.copy(unreadCount = 0, updatedAt = ProgressStore.nowIso()))
+            }
+        }
+        selectedLibraryIds.clear()
+        lastLibSelectedPos = -1
+        refreshUi()
+        Toast.makeText(this, "Marked ${targets.size} manga read", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun batchRemoveSelectedLibrary() {
+        val ids = selectedLibraryIds.toList()
+        if (ids.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Remove ${ids.size} manga?")
+            .setMessage("Remove the selected manga from your Library?")
+            .setPositiveButton("Remove") { _, _ ->
+                ids.forEach { LibraryStore.remove(this, it) }
+                selectedLibraryIds.clear()
+                lastLibSelectedPos = -1
+                refreshUi()
+                Toast.makeText(this, "Removed ${ids.size} manga", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun openLibraryEntry(
         entry: LibraryEntry,
         autoResume: Boolean = false,
@@ -886,6 +1042,10 @@ class MainActivity : AppCompatActivity() {
             putExtra(MangaDetailActivity.EXTRA_MANGA_THUMB, entry.thumbnailUrl ?: "")
             if (autoResume) putExtra("auto_resume", true)
             if (autoShowHud) putExtra("auto_show_hud", true)
+            if (intent.getBooleanExtra("auto_select_demo", false)) {
+                intent.removeExtra("auto_select_demo")
+                putExtra("auto_select_demo", true)
+            }
         })
     }
 
@@ -1049,7 +1209,11 @@ class MainActivity : AppCompatActivity() {
                 globalSearchActive = false
                 rvBrowseTab.adapter = browseAdapter
             }
-            if (tab != Tab.LIBRARY) hideLibExtHits()
+            if (tab != Tab.LIBRARY) {
+                hideLibExtHits()
+                selectedLibraryIds.clear()
+                lastLibSelectedPos = -1
+            }
             if (searchOpen && tab == Tab.MORE) {
                 etMainSearch.clearFocus()
                 hideKeyboard(etMainSearch)
@@ -1217,6 +1381,15 @@ class MainActivity : AppCompatActivity() {
         styleTab(Tab.BROWSE, ivTabBrowse)
         styleTab(Tab.MORE, ivTabMore)
 
+        val selectingLib = currentTab == Tab.LIBRARY && selectedLibraryIds.isNotEmpty()
+        mainTopBar.visibility = if (selectingLib) View.GONE else View.VISIBLE
+        libSelectionBar.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        mainBottomNav.visibility = if (selectingLib) View.GONE else View.VISIBLE
+        libSelectionActions.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        if (selectingLib) {
+            tvLibSelCount.text = "${selectedLibraryIds.size} SELECTED"
+        }
+
         panelLibrary.visibility = View.GONE
         rvRecent.visibility = View.GONE
         rvBrowseTab.visibility = View.GONE
@@ -1252,6 +1425,7 @@ class MainActivity : AppCompatActivity() {
                     }.sortedByDescending { it.second.score }
                         .map { it.first to it.second.indices }
                 }
+                displayedLibraryEntries = matched.map { it.first }
                 libraryAdapter.submit(matched)
                 panelLibrary.visibility = View.VISIBLE
                 if (matched.isEmpty() && searchQuery.isBlank()) {
@@ -1374,9 +1548,11 @@ class MainActivity : AppCompatActivity() {
 
     private class LibraryAdapter(
         private val executor: java.util.concurrent.ExecutorService,
-        private val onClick: (LibraryEntry) -> Unit,
+        private val isSelecting: () -> Boolean,
+        private val isSelected: (LibraryEntry) -> Boolean,
+        private val onClick: (LibraryEntry, Int) -> Unit,
         private val onPlayClick: (LibraryEntry) -> Unit,
-        private val onLongClick: (LibraryEntry) -> Unit
+        private val onLongClick: (LibraryEntry, Int) -> Unit
     ) : RecyclerView.Adapter<LibraryAdapter.VH>() {
 
         private var items: List<Pair<LibraryEntry, IntArray>> = emptyList()
@@ -1394,11 +1570,14 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val (item, indices) = items[position]
+            val selected = isSelected(item)
             holder.title.text = FuzzyMatcher.highlight(item.title, indices)
             holder.unread.visibility = if (item.unreadCount > 0) View.VISIBLE else View.GONE
             holder.unread.text = "%02d".format(item.unreadCount)
-            holder.playBtn.visibility = View.VISIBLE
+            holder.playBtn.visibility = if (isSelecting()) View.GONE else View.VISIBLE
             holder.playBtn.setOnClickListener { onPlayClick(item) }
+            holder.selectedOverlay.visibility = if (selected) View.VISIBLE else View.GONE
+            holder.checkBadge.visibility = if (selected) View.VISIBLE else View.GONE
 
             holder.cover.tag = item.thumbnailUrl
             val thumb = item.thumbnailUrl
@@ -1422,9 +1601,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            holder.itemView.setOnClickListener { onClick(item) }
+            holder.itemView.setOnClickListener { onClick(item, position) }
             holder.itemView.setOnLongClickListener {
-                onLongClick(item)
+                onLongClick(item, position)
                 true
             }
         }
@@ -1436,6 +1615,8 @@ class MainActivity : AppCompatActivity() {
             val unread: TextView = view.findViewById(R.id.tvCardUnread)
             val title: TextView = view.findViewById(R.id.tvCardTitle)
             val playBtn: ImageButton = view.findViewById(R.id.btnCardPlay)
+            val selectedOverlay: View = view.findViewById(R.id.viewCardSelected)
+            val checkBadge: TextView = view.findViewById(R.id.tvCardCheck)
         }
     }
 
