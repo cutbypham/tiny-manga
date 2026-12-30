@@ -14,5 +14,6 @@ class TinyMangaApp : Application() {
         InjektScope.registerSingleton(Json::class.java, jsonInstance)
         ExtensionHost.preloadAsync(this)
         LibraryUpdateJobService.schedule(this)
+        AutoBackupJobService.schedule(this)
     }
 }

@@ -1,12 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tiny-manga</string>
-    <string name="open_cbz">Open CBZ</string>
-    <string name="open_folder">Open Folder</string>
-    <string name="pick_sync">Sync JSON</string>
     <string name="recent_title">Recent</string>
-    <string name="empty_recent">No reading history yet.\nOpen a CBZ file or image folder to start.</string>
-    <string name="sync_status_local">Sync: local only (pick progress.json for Syncthing)</string>
+    <string name="empty_recent">No reading history yet.\nOpen a manga from Library or Browse to start.</string>
     <string name="extensions_note">User-installed extensions · zero built-in sources</string>
     <string name="extensions_btn">Extensions</string>
     <string name="extensions_title">Extensions</string>

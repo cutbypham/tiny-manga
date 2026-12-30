@@ -28,7 +28,7 @@ object KomikkuBackupImporter {
         val bytes = GZIPInputStream(raw.buffered()).use { it.readBytes() }
         val sources = mutableMapOf<Long, String>()
 
-        // Pass 1: collect BackupSource (field 101)
+        // Pass 1: collect BackupSource (field 101) and BackupExtensionRepos (field 106)
         parseMessage(bytes, 0, bytes.size) { fn, wt, _, s, e ->
             if (fn == 101 && wt == 2) {
                 var name = ""
@@ -38,6 +38,13 @@ object KomikkuBackupImporter {
                     if (f2 == 2 && w2 == 0) id = v2
                 }
                 if (id != -1L && name.isNotBlank()) sources[id] = name
+            } else if (fn == 106 && wt == 2) {
+                parseMessage(bytes, s, e) { f2, w2, _, s2, e2 ->
+                    if (f2 == 1 && w2 == 2) {
+                        val repoUrl = bytes.decodeToString(s2, e2).trim()
+                        if (repoUrl.startsWith("http")) ExtensionRepoClient.addRepo(context, repoUrl)
+                    }
+                }
             }
         }
 

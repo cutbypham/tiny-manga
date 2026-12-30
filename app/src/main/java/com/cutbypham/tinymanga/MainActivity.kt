@@ -1,7 +1,11 @@
 package com.cutbypham.tinymanga
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +15,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -23,7 +28,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -67,7 +75,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnHeaderMore: ImageButton
     private lateinit var etMainSearch: EditText
     private lateinit var tvUpdateBanner: TextView
-    private lateinit var tvSyncStatus: TextView
+    private lateinit var tvBackupStatus: TextView
+    private lateinit var btnToggleAutoBackup: Button
+    private lateinit var tvAppUpdateStatus: TextView
+    private lateinit var tvAppVersion: TextView
     private lateinit var tvCacheStatus: TextView
     private lateinit var tvAutoUpdateStatus: TextView
     private lateinit var btnToggleAutoUpdate: Button
@@ -91,63 +102,56 @@ class MainActivity : AppCompatActivity() {
     private lateinit var browseAdapter: BrowseListAdapter
     private lateinit var globalSearchAdapter: GlobalSearchAdapter
 
-    private val openCbzLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) {
-            persistReadPermission(uri)
-            openReader(uri, isTree = false)
+            Toast.makeText(this, "Exporting backup...", Toast.LENGTH_SHORT).show()
+            executor.execute {
+                val res = BackupManager.exportToUri(this, uri)
+                runOnUiThread {
+                    val summary = res.getOrNull()
+                    if (summary != null) {
+                        Toast.makeText(
+                            this,
+                            "Exported ${summary.libraryCount} manga, ${summary.historyCount} history",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        refreshBackupStatus()
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "Export failed: ${res.exceptionOrNull()?.message.orEmpty()}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
         }
     }
 
-    private val openFolderLauncher = registerForActivityResult(
+    private val pickBackupFolderLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            persistReadPermission(uri)
-            openReader(uri, isTree = true)
+            persistReadWritePermission(uri)
+            BackupManager.setBackupTreeUri(this, uri)
+            refreshBackupStatus()
+            executor.execute {
+                val res = BackupManager.runAutoBackupBlocking(this, force = true)
+                runOnUiThread {
+                    refreshBackupStatus()
+                    if (res.isSuccess) {
+                        Toast.makeText(this, "Backup folder updated", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
 
-    private val pickProgressSyncLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            persistReadWritePermission(uri)
-            ProgressStore.setSyncUri(this, uri)
-            refreshUi()
-        }
-    }
-
-    private val createProgressSyncLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            persistReadWritePermission(uri)
-            ProgressStore.setSyncUri(this, uri)
-            refreshUi()
-        }
-    }
-
-    private val pickLibrarySyncLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            persistReadWritePermission(uri)
-            LibraryStore.setSyncUri(this, uri)
-            refreshUi()
-        }
-    }
-
-    private val createLibrarySyncLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            persistReadWritePermission(uri)
-            LibraryStore.setSyncUri(this, uri)
-            refreshUi()
-        }
-    }
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     private val importBackupLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -189,7 +193,11 @@ class MainActivity : AppCompatActivity() {
         btnHeaderMore = findViewById(R.id.btnHeaderMore)
         etMainSearch = findViewById(R.id.etMainSearch)
         tvUpdateBanner = findViewById(R.id.tvUpdateBanner)
-        tvSyncStatus = findViewById(R.id.tvSyncStatus)
+        tvBackupStatus = findViewById(R.id.tvBackupStatus)
+        btnToggleAutoBackup = findViewById(R.id.btnToggleAutoBackup)
+        tvAppUpdateStatus = findViewById(R.id.tvAppUpdateStatus)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+        tvAppVersion.text = "TINY-MANGA V${BuildConfig.VERSION_NAME}"
         tvCacheStatus = findViewById(R.id.tvCacheStatus)
         tvAutoUpdateStatus = findViewById(R.id.tvAutoUpdateStatus)
         btnToggleAutoUpdate = findViewById(R.id.btnToggleAutoUpdate)
@@ -261,10 +269,15 @@ class MainActivity : AppCompatActivity() {
                 globalSearchActive = false
                 if (currentTab == Tab.BROWSE) rvBrowseTab.adapter = browseAdapter
                 hideLibExtHits()
+                etMainSearch.clearFocus()
+                hideKeyboard(etMainSearch)
             }
             etMainSearch.visibility = if (searchOpen) View.VISIBLE else View.GONE
             btnHeaderSearch.setImageResource(if (searchOpen) R.drawable.ic_close else R.drawable.ic_search)
             refreshUi()
+            if (searchOpen) {
+                etMainSearch.post { showKeyboard(etMainSearch) }
+            }
         }
 
         btnHeaderAdd.setOnClickListener { showRepoDialog() }
@@ -319,37 +332,50 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnOpenCbz).setOnClickListener {
-            openCbzLauncher.launch(arrayOf("application/vnd.comicbook+zip", "application/zip", "*/*"))
+        findViewById<Button>(R.id.btnExportBackup).setOnClickListener {
+            exportBackupLauncher.launch(BackupManager.suggestedFileName())
         }
-        findViewById<Button>(R.id.btnOpenFolder).setOnClickListener {
-            openFolderLauncher.launch(null)
+        findViewById<Button>(R.id.btnImportBackup).setOnClickListener {
+            importBackupLauncher.launch(arrayOf("*/*"))
+        }
+        btnToggleAutoBackup.setOnClickListener {
+            val next = !BackupManager.isAutoBackupEnabled(this)
+            BackupManager.setAutoBackupEnabled(this, next)
+            refreshBackupStatus()
+        }
+        findViewById<Button>(R.id.btnBackupFolder).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Auto-backup folder")
+                .setItems(arrayOf("Choose backup folder", "Use default app folder", "Back up now")) { _, which ->
+                    when (which) {
+                        0 -> pickBackupFolderLauncher.launch(null)
+                        1 -> {
+                            BackupManager.setBackupTreeUri(this, null)
+                            refreshBackupStatus()
+                        }
+                        2 -> {
+                            Toast.makeText(this, "Creating backup...", Toast.LENGTH_SHORT).show()
+                            executor.execute {
+                                val res = BackupManager.runAutoBackupBlocking(this, force = true)
+                                runOnUiThread {
+                                    refreshBackupStatus()
+                                    val msg = res.getOrNull()?.let { "Backup saved: $it" }
+                                        ?: "Backup failed: ${res.exceptionOrNull()?.message.orEmpty()}"
+                                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                }
+                .show()
         }
         btnToggleAutoUpdate.setOnClickListener {
             val next = !LibraryUpdater.isAutoUpdateEnabled(this)
             LibraryUpdater.setAutoUpdateEnabled(this, next)
             refreshAutoUpdateStatus()
         }
-        findViewById<Button>(R.id.btnPickSync).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Syncthing progress.json")
-                .setItems(arrayOf("Pick existing progress.json", "Create new progress.json")) { _, which ->
-                    if (which == 0) pickProgressSyncLauncher.launch(arrayOf("application/json", "*/*"))
-                    else createProgressSyncLauncher.launch("progress.json")
-                }
-                .show()
-        }
-        findViewById<Button>(R.id.btnPickLibrarySync).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Syncthing library.json")
-                .setItems(arrayOf("Pick existing library.json", "Create new library.json")) { _, which ->
-                    if (which == 0) pickLibrarySyncLauncher.launch(arrayOf("application/json", "*/*"))
-                    else createLibrarySyncLauncher.launch("library.json")
-                }
-                .show()
-        }
-        findViewById<Button>(R.id.btnImportBackup).setOnClickListener {
-            importBackupLauncher.launch(arrayOf("*/*"))
+        findViewById<Button>(R.id.btnCheckAppUpdate).setOnClickListener {
+            checkAppUpdateInteractive()
         }
         findViewById<Button>(R.id.btnClearCache).setOnClickListener {
             executor.execute {
@@ -368,7 +394,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.tabMore).setOnClickListener { switchTab(Tab.MORE) }
 
         BackgroundPreloader.start(this)
+        BackupManager.maybeAutoBackupAsync(this)
         maybeAutoUpdateLibrary()
+        requestNotifPermissionOnce()
+        checkAppUpdateSilently()
         handleAutoOpen(intent)
     }
 
@@ -387,6 +416,24 @@ class MainActivity : AppCompatActivity() {
                 "browse", "extensions" -> switchTab(Tab.BROWSE)
                 "more", "local" -> switchTab(Tab.MORE)
             }
+        }
+
+        if (intent.getBooleanExtra(AppUpdateChecker.EXTRA_SHOW_UPDATE_DIALOG, false)) {
+            intent.removeExtra(AppUpdateChecker.EXTRA_SHOW_UPDATE_DIALOG)
+            val pending = AppUpdateChecker.pendingRelease
+            if (pending != null) showAppUpdateDialog(pending)
+            else checkAppUpdateInteractive()
+            return
+        }
+
+        if (intent.getBooleanExtra("auto_focus_search", false)) {
+            intent.removeExtra("auto_focus_search")
+            if (!searchOpen) {
+                btnHeaderSearch.performClick()
+            } else {
+                etMainSearch.post { showKeyboard(etMainSearch) }
+            }
+            return
         }
 
         intent.getStringExtra("auto_search")?.trim()?.takeIf { it.isNotEmpty() }?.let { q ->
@@ -796,15 +843,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openHistoryItem(item: ReadingProgress, autoResume: Boolean) {
-        val rawUri = item.localUri
-        if (!rawUri.isNullOrBlank()) {
-            val uri = runCatching { Uri.parse(rawUri) }.getOrNull()
-            if (uri != null) {
-                val isTree = uri.path?.contains("/tree/") == true
-                openReader(uri, isTree = isTree, initialPage = item.page, mode = item.mode)
-                return
-            }
-        }
         val libEntry = LibraryStore.loadAll(this)[item.id]
         if (libEntry != null) {
             openLibraryEntry(libEntry, autoResume = autoResume)
@@ -949,8 +987,6 @@ class MainActivity : AppCompatActivity() {
         ExtensionHost.listInstalled(this, forceRefresh = true)
         refreshUi()
         if (currentTab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
-        LibraryStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
-        ProgressStore.refreshFromSyncAsync(this) { runOnUiThread { refreshUi() } }
     }
 
     override fun onDestroy() {
@@ -967,9 +1003,138 @@ class MainActivity : AppCompatActivity() {
                 rvBrowseTab.adapter = browseAdapter
             }
             if (tab != Tab.LIBRARY) hideLibExtHits()
+            if (searchOpen && tab == Tab.MORE) {
+                etMainSearch.clearFocus()
+                hideKeyboard(etMainSearch)
+            }
         }
         refreshUi()
         if (tab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
+    }
+
+    private fun refreshBackupStatus() {
+        val enabled = BackupManager.isAutoBackupEnabled(this)
+        btnToggleAutoBackup.text = "AUTO-BACKUP (24H): ${if (enabled) "ON" else "OFF"}"
+        val loc = BackupManager.getBackupLocationLabel(this)
+        val lastMs = BackupManager.getLastBackupMs(this)
+        tvBackupStatus.text = if (lastMs > 0L) {
+            val fmt = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH)
+            val txt = Instant.ofEpochMilli(lastMs).atZone(ZoneId.systemDefault()).format(fmt)
+            "$loc · Last backup: $txt"
+        } else {
+            "$loc · Auto-backup every 24 hours"
+        }
+    }
+
+    private fun refreshAppUpdateStatus() {
+        val pending = AppUpdateChecker.pendingRelease
+        tvAppUpdateStatus.text = if (pending != null) {
+            "Update available: ${pending.tagName} (current v${BuildConfig.VERSION_NAME})"
+        } else {
+            "v${BuildConfig.VERSION_NAME} · GitHub Releases"
+        }
+    }
+
+    private fun requestNotifPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val prefs = getSharedPreferences("tiny_manga_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notif_perm", false)) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            prefs.edit().putBoolean("asked_notif_perm", true).apply()
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun checkAppUpdateSilently() {
+        executor.execute {
+            val res = AppUpdateChecker.checkLatestRelease(applicationContext, force = false)
+            val info = res.getOrNull() ?: return@execute
+            runOnUiThread {
+                tvUpdateBanner.visibility = View.VISIBLE
+                tvUpdateBanner.text = "UPDATE AVAILABLE: ${info.tagName} — TAP TO INSTALL"
+                tvUpdateBanner.setOnClickListener { showAppUpdateDialog(info) }
+                if (currentTab == Tab.MORE) refreshAppUpdateStatus()
+            }
+        }
+    }
+
+    private fun checkAppUpdateInteractive() {
+        tvAppUpdateStatus.text = "Checking GitHub Releases..."
+        executor.execute {
+            val res = AppUpdateChecker.checkLatestRelease(applicationContext, force = true)
+            runOnUiThread {
+                refreshAppUpdateStatus()
+                val info = res.getOrNull()
+                when {
+                    res.isFailure -> Toast.makeText(
+                        this,
+                        "Update check failed: ${res.exceptionOrNull()?.message.orEmpty()}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    info != null -> showAppUpdateDialog(info)
+                    else -> Toast.makeText(
+                        this,
+                        "Up to date (v${BuildConfig.VERSION_NAME})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun showAppUpdateDialog(info: AppReleaseInfo) {
+        val msg = info.notes.ifBlank { "A new version (${info.tagName}) is available on GitHub Releases." }
+        AlertDialog.Builder(this)
+            .setTitle("Update ${info.tagName}")
+            .setMessage(msg)
+            .setPositiveButton(if (info.apkUrl != null) "Download & Install" else "Open GitHub") { _, _ ->
+                if (info.apkUrl != null) {
+                    Toast.makeText(this, "Downloading ${info.tagName}...", Toast.LENGTH_SHORT).show()
+                    executor.execute {
+                        val dl = AppUpdateChecker.downloadApk(applicationContext, info)
+                        runOnUiThread {
+                            val apk = dl.getOrNull()
+                            if (apk == null) {
+                                Toast.makeText(
+                                    this,
+                                    "Download failed: ${dl.exceptionOrNull()?.message.orEmpty()}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@runOnUiThread
+                            }
+                            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching { startActivity(installIntent) }
+                                .onFailure {
+                                    Toast.makeText(this, "Cannot launch installer: ${it.message}", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
+                } else {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl))) }
+                }
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun showKeyboard(view: View) {
+        view.requestFocus()
+        WindowInsetsControllerCompat(window, view).show(WindowInsetsCompat.Type.ime())
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideKeyboard(view: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
     private fun refreshCacheStatus() {
@@ -1003,13 +1168,6 @@ class MainActivity : AppCompatActivity() {
         styleTab(Tab.HISTORY, ivTabHistory)
         styleTab(Tab.BROWSE, ivTabBrowse)
         styleTab(Tab.MORE, ivTabMore)
-
-        val pUri = ProgressStore.getSyncUri(this)
-        val lUri = LibraryStore.getSyncUri(this)
-        tvSyncStatus.text = when {
-            pUri != null || lUri != null -> "Sync: ${if (pUri != null) "progress.json" else ""}${if (pUri != null && lUri != null) " + " else ""}${if (lUri != null) "library.json" else ""}"
-            else -> getString(R.string.sync_status_local)
-        }
 
         panelLibrary.visibility = View.GONE
         rvRecent.visibility = View.GONE
@@ -1147,33 +1305,15 @@ class MainActivity : AppCompatActivity() {
             Tab.MORE -> {
                 tvHeaderTitle.text = "More"
                 panelMore.visibility = View.VISIBLE
-                refreshCacheStatus()
+                refreshBackupStatus()
                 refreshAutoUpdateStatus()
+                refreshAppUpdateStatus()
+                refreshCacheStatus()
             }
         }
     }
 
     private fun IntArray?.orEmptyArray(): IntArray = this ?: IntArray(0)
-
-    private fun openReader(
-        uri: Uri,
-        isTree: Boolean,
-        initialPage: Int? = null,
-        mode: String? = null
-    ) {
-        startActivity(Intent(this, ReaderActivity::class.java).apply {
-            putExtra(ReaderActivity.EXTRA_URI, uri.toString())
-            putExtra(ReaderActivity.EXTRA_IS_TREE, isTree)
-            if (initialPage != null) putExtra(ReaderActivity.EXTRA_INITIAL_PAGE, initialPage)
-            if (mode != null) putExtra(ReaderActivity.EXTRA_MODE, mode)
-        })
-    }
-
-    private fun persistReadPermission(uri: Uri) {
-        runCatching {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    }
 
     private fun persistReadWritePermission(uri: Uri) {
         runCatching {

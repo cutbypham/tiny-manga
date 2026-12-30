@@ -96,7 +96,7 @@
                 android:tint="#FFFAFAFA" />
         </LinearLayout>
 
-        <!-- Right-edge Ink / Swiss Mono vertical scrubber rail -->
+        <!-- Right-edge vertical scrubber rail -->
         <LinearLayout
             android:id="@+id/hudSideRail"
             android:layout_width="wrap_content"

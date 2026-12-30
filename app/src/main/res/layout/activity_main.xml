@@ -5,7 +5,7 @@
     android:background="#FF000000"
     android:orientation="vertical">
 
-    <!-- Ink / Swiss Mono top app bar -->
+    <!-- Top app bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="48dp"
@@ -207,36 +207,69 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
+                    android:layout_marginBottom="4dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
-                    android:text="LOCAL READING"
+                    android:text="BACKUP"
                     android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:id="@+id/tvBackupStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:fontFamily="monospace"
+                    android:text="Auto-backup every 24 hours"
+                    android:textColor="#FF71717A"
+                    android:textSize="11sp" />
+
                 <Button
-                    android:id="@+id/btnOpenCbz"
+                    android:id="@+id/btnExportBackup"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:background="@drawable/bg_btn_accent"
+                    android:background="@drawable/bg_btn_primary"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.08"
-                    android:text="@string/open_cbz"
+                    android:text="EXPORT BACKUP (.TACHIBK)"
                     android:textAllCaps="true"
                     android:textColor="#FF000000"
-                    android:textSize="12sp"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
 
                 <Button
-                    android:id="@+id/btnOpenFolder"
+                    android:id="@+id/btnImportBackup"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
                     android:background="@drawable/bg_btn"
                     android:fontFamily="monospace"
-                    android:letterSpacing="0.06"
-                    android:text="@string/open_folder"
+                    android:text="IMPORT BACKUP (.TACHIBK)"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
+
+                <Button
+                    android:id="@+id/btnToggleAutoBackup"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_btn"
+                    android:fontFamily="monospace"
+                    android:text="AUTO-BACKUP (24H): ON"
+                    android:textAllCaps="true"
+                    android:textColor="#FFFAFAFA"
+                    android:textSize="11.5sp" />
+
+                <Button
+                    android:id="@+id/btnBackupFolder"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_btn"
+                    android:fontFamily="monospace"
+                    android:text="AUTO-BACKUP FOLDER"
                     android:textAllCaps="true"
                     android:textColor="#FFFAFAFA"
                     android:textSize="11.5sp" />
@@ -281,52 +314,28 @@
                     android:layout_marginBottom="4dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.14"
-                    android:text="SYNC &amp; BACKUP"
+                    android:text="APP UPDATES"
                     android:textColor="#FFA1A1AA"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/tvSyncStatus"
+                    android:id="@+id/tvAppUpdateStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
                     android:fontFamily="monospace"
-                    android:text="@string/sync_status_local"
+                    android:text="Checks GitHub Releases for new versions"
                     android:textColor="#FF71717A"
                     android:textSize="11sp" />
 
                 <Button
-                    android:id="@+id/btnPickSync"
+                    android:id="@+id/btnCheckAppUpdate"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:background="@drawable/bg_btn"
                     android:fontFamily="monospace"
-                    android:text="SYNC PROGRESS.JSON"
-                    android:textAllCaps="true"
-                    android:textColor="#FFFAFAFA"
-                    android:textSize="11.5sp" />
-
-                <Button
-                    android:id="@+id/btnPickLibrarySync"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_btn"
-                    android:fontFamily="monospace"
-                    android:text="SYNC LIBRARY.JSON"
-                    android:textAllCaps="true"
-                    android:textColor="#FFFAFAFA"
-                    android:textSize="11.5sp" />
-
-                <Button
-                    android:id="@+id/btnImportBackup"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_btn"
-                    android:fontFamily="monospace"
-                    android:text="IMPORT BACKUP (.TACHIBK)"
+                    android:text="CHECK FOR UPDATES"
                     android:textAllCaps="true"
                     android:textColor="#FFFAFAFA"
                     android:textSize="11.5sp" />
@@ -365,12 +374,13 @@
                     android:textSize="11.5sp" />
 
                 <TextView
+                    android:id="@+id/tvAppVersion"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
                     android:fontFamily="monospace"
                     android:gravity="center"
-                    android:text="TINY-MANGA V0.13.0 · INK / SWISS MONO"
+                    android:text="TINY-MANGA"
                     android:textColor="#FF3F3F46"
                     android:textSize="10sp" />
             </LinearLayout>
