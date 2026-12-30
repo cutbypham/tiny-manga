@@ -96,12 +96,31 @@
             android:textSize="14sp" />
     </FrameLayout>
 
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="@string/extensions_note"
-        android:textColor="#FF52525B"
-        android:textSize="11sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/extensions_note"
+            android:textColor="#FF52525B"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnExtensions"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:background="#FF18181B"
+            android:paddingHorizontal="12dp"
+            android:text="@string/extensions_btn"
+            android:textAllCaps="false"
+            android:textColor="#FFF4F4F5"
+            android:textSize="12sp" />
+    </LinearLayout>
 
 </LinearLayout>

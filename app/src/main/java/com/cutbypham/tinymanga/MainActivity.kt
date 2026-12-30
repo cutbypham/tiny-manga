@@ -75,6 +75,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnPickSync).setOnClickListener {
             pickSyncLauncher.launch(arrayOf("application/json", "*/*"))
         }
+        findViewById<Button>(R.id.btnExtensions).setOnClickListener {
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        }
     }
 
     override fun onResume() {

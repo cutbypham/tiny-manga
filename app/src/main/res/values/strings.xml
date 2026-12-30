@@ -7,7 +7,12 @@
     <string name="recent_title">Recent</string>
     <string name="empty_recent">No reading history yet.\nOpen a CBZ file or image folder to start.</string>
     <string name="sync_status_local">Sync: local only (pick progress.json for Syncthing)</string>
-    <string name="extensions_note">Extensions host: planned for Phase 3 (zero built-in sources)</string>
+    <string name="extensions_note">User-installed extensions · zero built-in sources</string>
+    <string name="extensions_btn">Extensions</string>
+    <string name="extensions_title">Extensions</string>
+    <string name="extensions_hint">Detects user-installed APKs declaring tachiyomi.extension (PathClassLoader).</string>
+    <string name="empty_extensions">No extensions installed.\ntiny-manga ships with zero built-in sources and no default repo URLs.</string>
+    <string name="open_webview">WebView</string>
     <string name="mode_vertical">Vertical</string>
     <string name="mode_rtl">Paged RTL</string>
     <string name="mode_ltr">Paged LTR</string>

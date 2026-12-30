@@ -42,14 +42,13 @@ gradle assembleRelease
 ```
 
 ## Status
-Phase 1 scaffold builds cleanly (**~0.67 MB** R8-shrunk release APK):
+Phase 1 + Phase 3 foundation build cleanly (**~1.31 MB** R8-shrunk release APK):
 - Pure-black OLED main screen + reader (`RecyclerView`, zero Compose)
 - CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folder reading
 - Natural page sorting + bounded `RGB_565` bitmap decoder (protects against OOM on tall webtoon strips)
 - Vertical webtoon scroll + paged RTL / LTR modes
 - Syncthing-friendly `progress.json` store (atomic writes, last-write-wins merge by `updatedAt`)
-
-Next up: Phase 3 user-installed Tachiyomi/Mihon extension APK host (zero built-in sources, zero default repo URLs).
+- Minimal extension host foundation (`ExtensionHost` via `PathClassLoader`, `AndroidCookieJar`, `NetworkHelper`, `ExtensionsActivity`, manual `WebViewActivity`) with `OkHttp` + `Jsoup` + `RxJava 1` R8 keep rules — zero built-in sources, zero default repo URLs, no anti-bot bypass
 
 ## License
 MIT
