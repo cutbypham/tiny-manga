@@ -57,6 +57,7 @@ object KomikkuBackupImporter {
                 var totalChapters = 0
                 var readChapters = 0
                 val readUrls = mutableSetOf<String>()
+                val readKeys = mutableSetOf<String>()
                 val chapterNames = mutableMapOf<String, String>()
                 val chapterPages = mutableMapOf<String, Int>()
                 var latestReadMs = 0L
@@ -88,6 +89,7 @@ object KomikkuBackupImporter {
                             if (rd) {
                                 readChapters++
                                 if (cu.isNotBlank()) readUrls.add(cu)
+                                if (cn.isNotBlank()) readKeys.add(ProgressStore.normalizeId(cn))
                             }
                             if (cu.isNotBlank()) {
                                 chapterNames[cu] = cn
@@ -130,6 +132,7 @@ object KomikkuBackupImporter {
                             knownChapters = totalChapters,
                             unreadCount = unread,
                             readChapterUrls = readUrls,
+                            readChapterKeys = readKeys,
                             lastCheckedAt = nowIso,
                             updatedAt = updatedIso
                         )

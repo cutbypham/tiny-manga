@@ -17,6 +17,7 @@ data class LibraryEntry(
     val knownChapters: Int = 0,
     val unreadCount: Int = 0,
     val readChapterUrls: Set<String> = emptySet(),
+    val readChapterKeys: Set<String> = emptySet(),
     val lastCheckedAt: String = "",
     val updatedAt: String = ""
 )
@@ -73,15 +74,28 @@ object LibraryStore {
         writeAll(context, map)
     }
 
-    fun markChapterRead(context: Context, seriesId: String, chapterUrl: String, read: Boolean = true) {
+    fun markChapterRead(
+        context: Context,
+        seriesId: String,
+        chapterUrl: String,
+        read: Boolean = true,
+        chapterName: String? = null
+    ) {
         val map = loadAll(context).toMutableMap()
         val entry = map[seriesId] ?: return
-        val nextSet = entry.readChapterUrls.toMutableSet()
-        val changed = if (read) nextSet.add(chapterUrl) else nextSet.remove(chapterUrl)
-        if (!changed) return
-        val newUnread = (entry.knownChapters - nextSet.size).coerceAtLeast(0)
+        val nextUrls = entry.readChapterUrls.toMutableSet()
+        val nextKeys = entry.readChapterKeys.toMutableSet()
+        val key = chapterName?.let { ProgressStore.normalizeId(it) }?.takeIf { it.isNotBlank() }
+        val c1 = if (read) nextUrls.add(chapterUrl) else nextUrls.remove(chapterUrl)
+        val c2 = if (key != null) {
+            if (read) nextKeys.add(key) else nextKeys.remove(key)
+        } else false
+        if (!c1 && !c2) return
+        val readEst = maxOf(nextUrls.size, nextKeys.size)
+        val newUnread = (entry.knownChapters - readEst).coerceAtLeast(0)
         map[seriesId] = entry.copy(
-            readChapterUrls = nextSet,
+            readChapterUrls = nextUrls,
+            readChapterKeys = nextKeys,
             unreadCount = newUnread,
             updatedAt = ProgressStore.nowIso()
         )
@@ -152,6 +166,14 @@ object LibraryStore {
                     if (u.isNotBlank()) readUrls.add(u)
                 }
             }
+            val keyArr = obj.optJSONArray("readChapterKeys")
+            val readKeys = mutableSetOf<String>()
+            if (keyArr != null) {
+                for (j in 0 until keyArr.length()) {
+                    val k = keyArr.optString(j, "")
+                    if (k.isNotBlank()) readKeys.add(k)
+                }
+            }
             result[id] = LibraryEntry(
                 id = id,
                 title = obj.optString("title", id),
@@ -162,6 +184,7 @@ object LibraryStore {
                 knownChapters = obj.optInt("knownChapters", 0),
                 unreadCount = obj.optInt("unreadCount", 0),
                 readChapterUrls = readUrls,
+                readChapterKeys = readKeys,
                 lastCheckedAt = obj.optString("lastCheckedAt", ""),
                 updatedAt = obj.optString("updatedAt", "")
             )
@@ -174,6 +197,8 @@ object LibraryStore {
         for (item in items.values.sortedBy { it.title.lowercase() }) {
             val readArr = JSONArray()
             for (u in item.readChapterUrls.sorted()) readArr.put(u)
+            val keyArr = JSONArray()
+            for (k in item.readChapterKeys.sorted()) keyArr.put(k)
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -185,6 +210,7 @@ object LibraryStore {
                     .put("knownChapters", item.knownChapters)
                     .put("unreadCount", item.unreadCount)
                     .put("readChapterUrls", readArr)
+                    .put("readChapterKeys", keyArr)
                     .put("lastCheckedAt", item.lastCheckedAt)
                     .put("updatedAt", item.updatedAt)
             )

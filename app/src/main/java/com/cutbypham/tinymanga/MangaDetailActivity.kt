@@ -38,6 +38,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private var loadedChapters: List<SChapter> = emptyList()
     private var readUrls: MutableSet<String> = mutableSetOf()
+    private var readKeys: MutableSet<String> = mutableSetOf()
     private var sortReversed: Boolean = false
     private var thumbUrl: String? = null
     private lateinit var ivCover: android.widget.ImageView
@@ -64,7 +65,9 @@ class MangaDetailActivity : AppCompatActivity() {
         btnFav = findViewById(R.id.btnDetailFav)
         btnResume = findViewById(R.id.btnDetailResume)
         btnSort = findViewById(R.id.btnChapterSort)
-        readUrls = LibraryStore.loadAll(this)[seriesId]?.readChapterUrls?.toMutableSet() ?: mutableSetOf()
+        val savedEntry = LibraryStore.loadAll(this)[seriesId]
+        readUrls = savedEntry?.readChapterUrls?.toMutableSet() ?: mutableSetOf()
+        readKeys = savedEntry?.readChapterKeys?.toMutableSet() ?: mutableSetOf()
 
         val source = ExtensionHost.getSource(sourceId, this, sourceName)
         val mangaMemoRaw = intent.getStringExtra(EXTRA_MANGA_MEMO)
@@ -123,11 +126,15 @@ class MangaDetailActivity : AppCompatActivity() {
             })
         }
 
+        fun isChapterRead(ch: SChapter): Boolean =
+            ch.url in readUrls || ProgressStore.normalizeId(ch.name) in readKeys
+
         val lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
         val rv = findViewById<RecyclerView>(R.id.rvChapters)
         fun openChapter(ch: SChapter, idx: Int) {
             readUrls.add(ch.url)
-            LibraryStore.markChapterRead(this, seriesId, ch.url, read = true)
+            readKeys.add(ProgressStore.normalizeId(ch.name))
+            LibraryStore.markChapterRead(this, seriesId, ch.url, read = true, chapterName = ch.name)
             adapter.notifyDataSetChanged()
 
             val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
@@ -161,15 +168,15 @@ class MangaDetailActivity : AppCompatActivity() {
             if (loadedChapters.isEmpty()) return null
             // Prefer the oldest unread chapter that sits ABOVE the highest read chapter
             // (so unread promo Chapter 0 doesn't hijack Resume when Ch. 1–23 are already read).
-            val readIndices = loadedChapters.indices.filter { loadedChapters[it].url in readUrls }
+            val readIndices = loadedChapters.indices.filter { isChapterRead(loadedChapters[it]) }
             if (readIndices.isNotEmpty()) {
                 val highestReadIdx = readIndices.minOrNull()!! // loadedChapters is newest-first
                 val newerUnread = (highestReadIdx - 1 downTo 0)
                     .map { loadedChapters[it] }
-                    .firstOrNull { it.url !in readUrls }
+                    .firstOrNull { !isChapterRead(it) }
                 if (newerUnread != null) return newerUnread
             }
-            return loadedChapters.asReversed().firstOrNull { it.url !in readUrls }
+            return loadedChapters.asReversed().firstOrNull { !isChapterRead(it) }
                 ?: loadedChapters.first()
         }
 
@@ -180,19 +187,26 @@ class MangaDetailActivity : AppCompatActivity() {
 
         adapter = ChapterAdapter(
             isDownloaded = { ch -> ChapterDownloader.isDownloaded(this, mangaTitle, ch.name) },
-            isRead = { ch -> ch.url in readUrls },
+            isRead = { ch -> isChapterRead(ch) },
             isLastRead = { ch -> lastReadChapter != null && ch.name == lastReadChapter },
             onClick = { ch, idx -> openChapter(ch, idx) },
             onLongClick = { ch ->
-                val currentlyRead = ch.url in readUrls
+                val currentlyRead = isChapterRead(ch)
                 val toggleLabel = if (currentlyRead) "Mark as unread" else "Mark as read"
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle(ch.name)
                     .setItems(arrayOf(toggleLabel, "Download offline")) { _, which ->
                         if (which == 0) {
                             val nextRead = !currentlyRead
-                            if (nextRead) readUrls.add(ch.url) else readUrls.remove(ch.url)
-                            LibraryStore.markChapterRead(this, seriesId, ch.url, read = nextRead)
+                            val key = ProgressStore.normalizeId(ch.name)
+                            if (nextRead) {
+                                readUrls.add(ch.url)
+                                readKeys.add(key)
+                            } else {
+                                readUrls.remove(ch.url)
+                                readKeys.remove(key)
+                            }
+                            LibraryStore.markChapterRead(this, seriesId, ch.url, read = nextRead, chapterName = ch.name)
                             adapter.notifyDataSetChanged()
                         } else {
                             val httpSrc = source as? HttpSource
@@ -302,23 +316,23 @@ class MangaDetailActivity : AppCompatActivity() {
                     thumbUrl = details.thumbnail_url
                 }
                 loadedChapters = chapters
-                val unreadNow = chapters.count { it.url !in readUrls }
+                val unreadNow = chapters.count { !isChapterRead(it) }
                 val dupRemoved = (rawChapters.size - chapters.size).coerceAtLeast(0)
                 val dupNote = if (dupRemoved > 0) " (-$dupRemoved dup)" else ""
                 tvStatus.text = "${chapters.size} chapters$dupNote · $unreadNow unread · hold for options"
                 if (chapters.isNotEmpty()) {
-                    val readIndices = chapters.indices.filter { chapters[it].url in readUrls }
+                    val readIndices = chapters.indices.filter { isChapterRead(chapters[it]) }
                     val nextUnread = if (readIndices.isNotEmpty()) {
                         val highestReadIdx = readIndices.minOrNull()!!
                         (highestReadIdx - 1 downTo 0)
                             .map { chapters[it] }
-                            .firstOrNull { it.url !in readUrls }
-                            ?: chapters.asReversed().firstOrNull { it.url !in readUrls }
+                            .firstOrNull { !isChapterRead(it) }
+                            ?: chapters.asReversed().firstOrNull { !isChapterRead(it) }
                     } else {
-                        chapters.asReversed().firstOrNull { it.url !in readUrls }
+                        chapters.asReversed().firstOrNull { !isChapterRead(it) }
                     }
                     btnResume.text = when {
-                        readUrls.isEmpty() -> "Start Reading"
+                        readUrls.isEmpty() && readKeys.isEmpty() -> "Start Reading"
                         nextUnread != null -> "Resume · ${nextUnread.name}"
                         else -> "Re-read Latest"
                     }
