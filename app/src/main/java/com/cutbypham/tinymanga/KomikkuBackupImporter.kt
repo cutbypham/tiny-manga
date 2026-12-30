@@ -66,7 +66,10 @@ object KomikkuBackupImporter {
                         f2 == 1 && w2 == 0 -> sourceId = v2
                         f2 == 2 && w2 == 2 -> url = bytes.decodeToString(s2, e2)
                         f2 == 3 && w2 == 2 -> title = bytes.decodeToString(s2, e2)
-                        f2 == 13 && w2 == 2 -> thumb = bytes.decodeToString(s2, e2).ifBlank { null }
+                        (f2 == 9 || f2 == 13) && w2 == 2 -> {
+                            val candidate = bytes.decodeToString(s2, e2)
+                            if (candidate.startsWith("http")) thumb = candidate
+                        }
                         f2 == 16 && w2 == 2 -> {
                             totalChapters++
                             var cu = ""

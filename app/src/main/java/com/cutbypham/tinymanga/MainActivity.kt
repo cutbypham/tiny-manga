@@ -23,7 +23,7 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Tab { LIBRARY, HISTORY, LOCAL }
 
-    private val executor = Executors.newFixedThreadPool(2)
+    private val executor = Executors.newFixedThreadPool(4)
     private var currentTab = Tab.LIBRARY
 
     private lateinit var tvHeaderTitle: TextView
@@ -393,7 +393,10 @@ class MainActivity : AppCompatActivity() {
             if (!thumb.isNullOrBlank()) {
                 val ctx = holder.itemView.context.applicationContext
                 executor.execute {
-                    val bmp = ImageCache.loadCoverBitmap(ctx, thumb)
+                    val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
+                    val client = runCatching { httpSrc?.client }.getOrNull() ?: eu.kanade.tachiyomi.network.NetworkHelper.client
+                    val headers = runCatching { httpSrc?.headers }.getOrNull()
+                    val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 320, client, headers)
                     holder.cover.post {
                         if (holder.cover.tag == thumb && bmp != null) {
                             holder.cover.setImageBitmap(bmp)
