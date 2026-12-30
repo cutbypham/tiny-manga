@@ -232,6 +232,7 @@ class ReaderActivity : AppCompatActivity() {
         val nextIdx = chapterIndex + delta
         if (nextIdx !in chapterUrls.indices) return
         chapterIndex = nextIdx
+        LibraryStore.markChapterRead(this, seriesId, chapterUrls[nextIdx], read = true)
         openComic(
             isOnline = true,
             mangaTitle = seriesTitle,

@@ -16,6 +16,7 @@ data class LibraryEntry(
     val thumbnailUrl: String? = null,
     val knownChapters: Int = 0,
     val unreadCount: Int = 0,
+    val readChapterUrls: Set<String> = emptySet(),
     val lastCheckedAt: String = "",
     val updatedAt: String = ""
 )
@@ -69,6 +70,21 @@ object LibraryStore {
     }
 
     fun replaceAll(context: Context, map: Map<String, LibraryEntry>) {
+        writeAll(context, map)
+    }
+
+    fun markChapterRead(context: Context, seriesId: String, chapterUrl: String, read: Boolean = true) {
+        val map = loadAll(context).toMutableMap()
+        val entry = map[seriesId] ?: return
+        val nextSet = entry.readChapterUrls.toMutableSet()
+        val changed = if (read) nextSet.add(chapterUrl) else nextSet.remove(chapterUrl)
+        if (!changed) return
+        val newUnread = (entry.knownChapters - nextSet.size).coerceAtLeast(0)
+        map[seriesId] = entry.copy(
+            readChapterUrls = nextSet,
+            unreadCount = newUnread,
+            updatedAt = ProgressStore.nowIso()
+        )
         writeAll(context, map)
     }
 
@@ -128,6 +144,14 @@ object LibraryStore {
             val obj = arr.optJSONObject(i) ?: continue
             val id = obj.optString("id", "")
             if (id.isBlank()) continue
+            val readArr = obj.optJSONArray("readChapterUrls")
+            val readUrls = mutableSetOf<String>()
+            if (readArr != null) {
+                for (j in 0 until readArr.length()) {
+                    val u = readArr.optString(j, "")
+                    if (u.isNotBlank()) readUrls.add(u)
+                }
+            }
             result[id] = LibraryEntry(
                 id = id,
                 title = obj.optString("title", id),
@@ -137,6 +161,7 @@ object LibraryStore {
                 thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
                 knownChapters = obj.optInt("knownChapters", 0),
                 unreadCount = obj.optInt("unreadCount", 0),
+                readChapterUrls = readUrls,
                 lastCheckedAt = obj.optString("lastCheckedAt", ""),
                 updatedAt = obj.optString("updatedAt", "")
             )
@@ -147,6 +172,8 @@ object LibraryStore {
     private fun serialize(items: Map<String, LibraryEntry>): String {
         val arr = JSONArray()
         for (item in items.values.sortedBy { it.title.lowercase() }) {
+            val readArr = JSONArray()
+            for (u in item.readChapterUrls.sorted()) readArr.put(u)
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -157,6 +184,7 @@ object LibraryStore {
                     .put("thumbnailUrl", item.thumbnailUrl ?: "")
                     .put("knownChapters", item.knownChapters)
                     .put("unreadCount", item.unreadCount)
+                    .put("readChapterUrls", readArr)
                     .put("lastCheckedAt", item.lastCheckedAt)
                     .put("updatedAt", item.updatedAt)
             )

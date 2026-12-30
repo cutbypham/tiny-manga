@@ -56,6 +56,7 @@ object KomikkuBackupImporter {
                 var isFavorite = true // proto3 default in Tachiyomi/Komikku BackupManga
                 var totalChapters = 0
                 var readChapters = 0
+                val readUrls = mutableSetOf<String>()
                 val chapterNames = mutableMapOf<String, String>()
                 val chapterPages = mutableMapOf<String, Int>()
                 var latestReadMs = 0L
@@ -84,7 +85,10 @@ object KomikkuBackupImporter {
                                 if (f3 == 4 && w3 == 0) rd = v3 != 0L
                                 if (f3 == 6 && w3 == 0) lp = v3.toInt().coerceAtLeast(0)
                             }
-                            if (rd) readChapters++
+                            if (rd) {
+                                readChapters++
+                                if (cu.isNotBlank()) readUrls.add(cu)
+                            }
                             if (cu.isNotBlank()) {
                                 chapterNames[cu] = cn
                                 chapterPages[cu] = lp
@@ -125,6 +129,7 @@ object KomikkuBackupImporter {
                             thumbnailUrl = thumb,
                             knownChapters = totalChapters,
                             unreadCount = unread,
+                            readChapterUrls = readUrls,
                             lastCheckedAt = nowIso,
                             updatedAt = updatedIso
                         )

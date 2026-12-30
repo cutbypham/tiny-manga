@@ -33,9 +33,11 @@ class MangaDetailActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvDesc: TextView
     private lateinit var btnFav: Button
+    private lateinit var btnResume: Button
     private lateinit var adapter: ChapterAdapter
 
     private var loadedChapters: List<SChapter> = emptyList()
+    private var readUrls: MutableSet<String> = mutableSetOf()
     private var sortReversed: Boolean = false
     private var thumbUrl: String? = null
     private lateinit var ivCover: android.widget.ImageView
@@ -60,7 +62,9 @@ class MangaDetailActivity : AppCompatActivity() {
         tvDesc.visibility = if (initialDesc.isNotBlank()) View.VISIBLE else View.GONE
         tvStatus = findViewById(R.id.tvDetailStatus)
         btnFav = findViewById(R.id.btnDetailFav)
+        btnResume = findViewById(R.id.btnDetailResume)
         btnSort = findViewById(R.id.btnChapterSort)
+        readUrls = LibraryStore.loadAll(this)[seriesId]?.readChapterUrls?.toMutableSet() ?: mutableSetOf()
 
         val source = ExtensionHost.getSource(sourceId, this, sourceName)
         val mangaMemoRaw = intent.getStringExtra(EXTRA_MANGA_MEMO)
@@ -121,56 +125,85 @@ class MangaDetailActivity : AppCompatActivity() {
 
         val lastReadChapter = ProgressStore.loadAll(this)[seriesId]?.chapter
         val rv = findViewById<RecyclerView>(R.id.rvChapters)
+        fun openChapter(ch: SChapter, idx: Int) {
+            readUrls.add(ch.url)
+            LibraryStore.markChapterRead(this, seriesId, ch.url, read = true)
+            adapter.notifyDataSetChanged()
+
+            val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
+            if (offlineFile.exists() && offlineFile.length() > 0L) {
+                startActivity(Intent(this, ReaderActivity::class.java).apply {
+                    putExtra(ReaderActivity.EXTRA_URI, Uri.fromFile(offlineFile).toString())
+                    putExtra(ReaderActivity.EXTRA_IS_TREE, false)
+                    putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
+                })
+            } else {
+                val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
+                val urls = ArrayList(loadedChapters.map { it.url })
+                val names = ArrayList(loadedChapters.map { it.name })
+                val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
+                startActivity(Intent(this, ReaderActivity::class.java).apply {
+                    putExtra(ReaderActivity.EXTRA_SOURCE_ID, sourceId)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_URL, ch.url)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, ch.memo?.toString() ?: "")
+                    putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
+                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
+                })
+            }
+        }
+
+        btnResume.setOnClickListener {
+            if (loadedChapters.isEmpty()) return@setOnClickListener
+            // Pick oldest unread chapter (Mihon-style next up), or last chapter if all read
+            val nextUnread = loadedChapters.asReversed().firstOrNull { it.url !in readUrls }
+                ?: loadedChapters.first()
+            openChapter(nextUnread, loadedChapters.indexOf(nextUnread))
+        }
+
         adapter = ChapterAdapter(
             isDownloaded = { ch -> ChapterDownloader.isDownloaded(this, mangaTitle, ch.name) },
+            isRead = { ch -> ch.url in readUrls },
             isLastRead = { ch -> lastReadChapter != null && ch.name == lastReadChapter },
-            onClick = { ch, idx ->
-                val offlineFile = ChapterDownloader.chapterFile(this, mangaTitle, ch.name)
-                if (offlineFile.exists() && offlineFile.length() > 0L) {
-                    startActivity(Intent(this, ReaderActivity::class.java).apply {
-                        putExtra(ReaderActivity.EXTRA_URI, Uri.fromFile(offlineFile).toString())
-                        putExtra(ReaderActivity.EXTRA_IS_TREE, false)
-                        putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
-                    })
-                } else {
-                    val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
-                    val urls = ArrayList(loadedChapters.map { it.url })
-                    val names = ArrayList(loadedChapters.map { it.name })
-                    val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
-                    startActivity(Intent(this, ReaderActivity::class.java).apply {
-                        putExtra(ReaderActivity.EXTRA_SOURCE_ID, sourceId)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_URL, ch.url)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, ch.memo?.toString() ?: "")
-                        putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
-                        putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
-                    })
-                }
-            },
+            onClick = { ch, idx -> openChapter(ch, idx) },
             onLongClick = { ch ->
-                val httpSrc = source as? HttpSource
-                if (httpSrc == null) {
-                    Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Downloading ${ch.name}...", Toast.LENGTH_SHORT).show()
-                    executor.execute {
-                        val res = ChapterDownloader.download(this, httpSrc, mangaTitle, ch) { done, total ->
-                            runOnUiThread { tvStatus.text = "Downloading ${ch.name}: $done/$total" }
-                        }
-                        runOnUiThread {
-                            if (res.isSuccess) {
-                                tvStatus.text = "Saved offline: ${ch.name}"
-                                adapter.notifyDataSetChanged()
+                val currentlyRead = ch.url in readUrls
+                val toggleLabel = if (currentlyRead) "Mark as unread" else "Mark as read"
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(ch.name)
+                    .setItems(arrayOf(toggleLabel, "Download offline")) { _, which ->
+                        if (which == 0) {
+                            val nextRead = !currentlyRead
+                            if (nextRead) readUrls.add(ch.url) else readUrls.remove(ch.url)
+                            LibraryStore.markChapterRead(this, seriesId, ch.url, read = nextRead)
+                            adapter.notifyDataSetChanged()
+                        } else {
+                            val httpSrc = source as? HttpSource
+                            if (httpSrc == null) {
+                                Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()
                             } else {
-                                tvStatus.text = "Download failed: ${res.exceptionOrNull()?.message.orEmpty()}"
+                                Toast.makeText(this, "Downloading ${ch.name}...", Toast.LENGTH_SHORT).show()
+                                executor.execute {
+                                    val res = ChapterDownloader.download(this, httpSrc, mangaTitle, ch) { done, total ->
+                                        runOnUiThread { tvStatus.text = "Downloading ${ch.name}: $done/$total" }
+                                    }
+                                    runOnUiThread {
+                                        if (res.isSuccess) {
+                                            tvStatus.text = "Saved offline: ${ch.name}"
+                                            adapter.notifyDataSetChanged()
+                                        } else {
+                                            tvStatus.text = "Download failed: ${res.exceptionOrNull()?.message.orEmpty()}"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
+                    .show()
             }
         )
         rv.layoutManager = LinearLayoutManager(this)
@@ -255,7 +288,17 @@ class MangaDetailActivity : AppCompatActivity() {
                     thumbUrl = details.thumbnail_url
                 }
                 loadedChapters = chapters
-                tvStatus.text = "${chapters.size} chapter(s) · long-press to download offline"
+                val unreadNow = chapters.count { it.url !in readUrls }
+                tvStatus.text = "${chapters.size} chapters · $unreadNow unread · hold for options"
+                if (chapters.isNotEmpty()) {
+                    val nextUnread = chapters.asReversed().firstOrNull { it.url !in readUrls }
+                    btnResume.text = when {
+                        readUrls.isEmpty() -> "Start Reading"
+                        nextUnread != null -> "Resume · ${nextUnread.name}"
+                        else -> "Re-read Latest"
+                    }
+                    btnResume.visibility = View.VISIBLE
+                }
                 adapter.submit(chapters)
 
                 if (intent.getBooleanExtra("auto_open_first", false) && chapters.isNotEmpty()) {
@@ -303,6 +346,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
     private class ChapterAdapter(
         private val isDownloaded: (SChapter) -> Boolean,
+        private val isRead: (SChapter) -> Boolean,
         private val isLastRead: (SChapter) -> Boolean,
         private val onClick: (SChapter, Int) -> Unit,
         private val onLongClick: (SChapter) -> Unit
@@ -322,13 +366,42 @@ class MangaDetailActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
-            val badge = buildString {
-                if (isLastRead(item)) append(" [last read]")
-                if (isDownloaded(item)) append(" [offline]")
+            val read = isRead(item)
+            val last = isLastRead(item)
+            val downloaded = isDownloaded(item)
+
+            // Mihon-style Read / Unread / Last-Read visual distinction
+            holder.title.text = buildString {
+                if (!read && !last) append("● ")
+                append(item.name)
+                if (downloaded) append("  ↓")
             }
-            holder.title.text = item.name + badge
-            holder.title.setTextColor(if (isLastRead(item)) 0xFF93C5FD.toInt() else 0xFFF4F4F5.toInt())
-            holder.meta.text = item.scanlator?.takeIf { it.isNotBlank() } ?: item.url
+            holder.title.setTextColor(
+                when {
+                    last -> 0xFF93C5FD.toInt()
+                    read -> 0xFF52525B.toInt()
+                    else -> 0xFFF4F4F5.toInt()
+                }
+            )
+            holder.title.setTypeface(
+                null,
+                if (!read || last) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            )
+
+            val dateStr = if (item.date_upload > 0L) {
+                runCatching {
+                    java.time.Instant.ofEpochMilli(item.date_upload)
+                        .toString()
+                        .substringBefore('T')
+                }.getOrDefault("")
+            } else ""
+            val parts = listOfNotNull(
+                if (last) "Last read" else if (read) "Read" else "Unread",
+                dateStr.ifBlank { null },
+                item.scanlator?.takeIf { it.isNotBlank() }
+            )
+            holder.meta.text = parts.joinToString(" · ")
+            holder.meta.setTextColor(if (read && !last) 0xFF3F3F46.toInt() else 0xFF71717A.toInt())
             holder.itemView.setOnClickListener { onClick(item, position) }
             holder.itemView.setOnLongClickListener {
                 onLongClick(item)
