@@ -912,7 +912,12 @@ class MainActivity : AppCompatActivity() {
                 val urls = ArrayList(cached.chapters.map { it.url })
                 val names = ArrayList(cached.chapters.map { it.name })
                 val memos = ArrayList(cached.chapters.map { it.memo?.toString() ?: "" })
+                val offlineUri = ChapterDownloader.getCachedChapterUri(entry.title, target.name)
                 startActivity(Intent(this, ReaderActivity::class.java).apply {
+                    if (offlineUri != null) {
+                        putExtra(ReaderActivity.EXTRA_URI, offlineUri.toString())
+                        putExtra(ReaderActivity.EXTRA_IS_TREE, false)
+                    }
                     putExtra(ReaderActivity.EXTRA_SOURCE_ID, entry.sourceId)
                     putExtra(ReaderActivity.EXTRA_SOURCE_NAME, entry.sourceName)
                     putExtra(ReaderActivity.EXTRA_MANGA_URL, entry.mangaUrl)

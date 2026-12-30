@@ -7,20 +7,22 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Downloads online chapter pages as CBZ archives into the user-selected custom
- * storage folder (`<StorageLocation>/downloads/<Manga>/<Chapter>.cbz`).
+ * Downloads online chapter pages as STORED (uncompressed) CBZ archives into the
+ * user-selected custom storage folder (`<StorageLocation>/downloads/<Manga>/<Chapter>.cbz`).
  *
- * Uses a fast in-memory index so `isDownloaded()` stays O(1) on the UI thread.
+ * Uses a fast in-memory URI index so both `isDownloaded()` and chapter opening
+ * hit zero SAF IPC calls on the UI thread.
  */
 object ChapterDownloader {
-    private val downloadedNamesCache = ConcurrentHashMap<String, MutableSet<String>>()
+    private val downloadedUriCache = ConcurrentHashMap<String, ConcurrentHashMap<String, Uri>>()
 
     fun clearCache() {
-        downloadedNamesCache.clear()
+        downloadedUriCache.clear()
     }
 
     private fun mangaKey(mangaTitle: String): String = ProgressStore.normalizeId(mangaTitle)
@@ -30,8 +32,32 @@ object ChapterDownloader {
     private fun safeFileName(chapterName: String): String =
         "${StorageManager.sanitizeSegment(chapterName)}.cbz"
 
+    fun getCachedChapterUri(mangaTitle: String, chapterName: String): Uri? =
+        downloadedUriCache[mangaKey(mangaTitle)]?.get(chapterKey(chapterName))
+
+    fun refreshAllDownloaded(context: Context) {
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching
+            StorageManager.listChildren(context, treeUri, dlDocId).forEach { dir ->
+                if (dir.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    val map = ConcurrentHashMap<String, Uri>()
+                    StorageManager.listChildren(context, treeUri, dir.docId).forEach { file ->
+                        if (file.name.endsWith(".cbz", ignoreCase = true) && file.size > 0L) {
+                            val chKey = ProgressStore.normalizeId(file.name.removeSuffix(".cbz"))
+                            map[chKey] = DocumentsContract.buildDocumentUriUsingTree(treeUri, file.docId)
+                        }
+                    }
+                    downloadedUriCache[ProgressStore.normalizeId(dir.name)] = map
+                }
+            }
+        }
+    }
+
     fun refreshDownloadedSet(context: Context, mangaTitle: String) {
-        val found = mutableSetOf<String>()
+        val map = ConcurrentHashMap<String, Uri>()
         val safeManga = StorageManager.sanitizeSegment(mangaTitle)
         val normManga = mangaKey(mangaTitle)
 
@@ -46,20 +72,22 @@ object ChapterDownloader {
                 if (mangaDocId != null) {
                     StorageManager.listChildren(context, treeUri, mangaDocId).forEach { entry ->
                         if (entry.name.endsWith(".cbz", ignoreCase = true) && entry.size > 0L) {
-                            found.add(ProgressStore.normalizeId(entry.name.removeSuffix(".cbz")))
+                            val chKey = ProgressStore.normalizeId(entry.name.removeSuffix(".cbz"))
+                            map[chKey] = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
                         }
                     }
                 }
             }
         }
 
-        downloadedNamesCache[normManga] = found
+        downloadedUriCache[normManga] = map
     }
 
     fun isDownloaded(context: Context, mangaTitle: String, chapterName: String): Boolean =
-        downloadedNamesCache[mangaKey(mangaTitle)]?.contains(chapterKey(chapterName)) == true
+        getCachedChapterUri(mangaTitle, chapterName) != null
 
     fun getChapterUri(context: Context, mangaTitle: String, chapterName: String): Uri? {
+        getCachedChapterUri(mangaTitle, chapterName)?.let { return it }
         val treeUri = StorageManager.getStorageTreeUri(context) ?: return null
         val safeManga = StorageManager.sanitizeSegment(mangaTitle)
         val fileName = safeFileName(chapterName)
@@ -70,8 +98,10 @@ object ChapterDownloader {
             val mangaDocId = StorageManager.findSubdir(context, treeUri, dlDocId, safeManga)
                 ?: return@runCatching null
             StorageManager.findChildDocId(context, treeUri, mangaDocId, fileName)
-        }.getOrNull()
-        return docId?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it) }
+        }.getOrNull() ?: return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        downloadedUriCache.getOrPut(mangaKey(mangaTitle)) { ConcurrentHashMap() }[chapterKey(chapterName)] = uri
+        return uri
     }
 
     fun download(
@@ -95,6 +125,7 @@ object ChapterDownloader {
         val tmpFile = File(tmpDir, "${System.currentTimeMillis()}_${chapterKey(chapter.name)}.cbz.tmp")
 
         try {
+            val crc = CRC32()
             ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
                 pages.forEachIndexed { idx, page ->
                     val bytes = kotlinx.coroutines.runBlocking {
@@ -109,7 +140,15 @@ object ChapterDownloader {
                     }
                     val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
                         ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
-                    zip.putNextEntry(ZipEntry("%04d.%s".format(idx + 1, ext)))
+                    crc.reset()
+                    crc.update(bytes)
+                    val entry = ZipEntry("%04d.%s".format(idx + 1, ext)).apply {
+                        method = ZipEntry.STORED
+                        size = bytes.size.toLong()
+                        compressedSize = bytes.size.toLong()
+                        this.crc = crc.value
+                    }
+                    zip.putNextEntry(entry)
                     zip.write(bytes)
                     zip.closeEntry()
                     onProgress(idx + 1, pages.size)
@@ -135,7 +174,7 @@ object ChapterDownloader {
             ) { out ->
                 tmpFile.inputStream().use { input -> input.copyTo(out, bufferSize = 64 * 1024) }
             } ?: error("Cannot save $fileName")
-            downloadedNamesCache.getOrPut(normManga) { mutableSetOf() }.add(normCh)
+            downloadedUriCache.getOrPut(normManga) { ConcurrentHashMap() }[normCh] = docUri
             docUri
         } finally {
             runCatching { tmpFile.delete() }
@@ -165,7 +204,7 @@ object ChapterDownloader {
                 }
             }
         }
-        downloadedNamesCache[mangaKey(mangaTitle)]?.remove(chapterKey(chapterName))
+        downloadedUriCache[mangaKey(mangaTitle)]?.remove(chapterKey(chapterName))
         return deleted
     }
 }

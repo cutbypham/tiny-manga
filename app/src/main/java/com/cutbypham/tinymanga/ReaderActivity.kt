@@ -106,6 +106,7 @@ class ReaderActivity : AppCompatActivity() {
         override fun sizeOf(key: Int, value: DecodedPage): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     private val pageHeights = SparseIntArray()
+    private val inFlightPrefetch = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -275,6 +276,7 @@ class ReaderActivity : AppCompatActivity() {
         source = null
         pageCache.evictAll()
         pageHeights.clear()
+        inFlightPrefetch.clear()
         chapterName = chapterLabel
         currentChapterUrl = chapterUrl.orEmpty()
 
@@ -373,13 +375,14 @@ class ReaderActivity : AppCompatActivity() {
         val nextName = chapterNames.getOrElse(nextIdx) { "Ch. ${nextIdx + 1}" }
         val labelPrefix = if (delta < 0) "Next" else "Prev"
         Toast.makeText(this, "$labelPrefix: $nextName", Toast.LENGTH_SHORT).show()
+        val offlineUri = ChapterDownloader.getCachedChapterUri(seriesTitle, nextName)
         openComic(
-            isOnline = true,
+            isOnline = offlineUri == null,
             mangaTitle = seriesTitle,
             chapterUrl = nextUrl,
             chapterLabel = nextName,
             chapterMemo = chapterMemos.getOrNull(nextIdx),
-            uri = null,
+            uri = offlineUri,
             isTree = false
         )
     }
@@ -680,9 +683,19 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         private fun schedulePrefetch(position: Int) {
+            val next = position + 1
+            if (next < source.pageCount && pageCache.get(next) == null && inFlightPrefetch.add(next)) {
+                prefetchExecutor.execute {
+                    try {
+                        val decoded = PageDecoder.decode(source, next, targetWidth)
+                        if (decoded != null) pageCache.put(next, decoded)
+                    } finally {
+                        inFlightPrefetch.remove(next)
+                    }
+                }
+            }
             val online = source as? OnlineComicSource ?: return
             prefetchExecutor.execute {
-                online.prefetch(position + 1)
                 online.prefetch(position + 2)
                 online.prefetch(position + 3)
             }

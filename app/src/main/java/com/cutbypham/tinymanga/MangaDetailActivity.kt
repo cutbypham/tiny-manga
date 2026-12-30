@@ -718,11 +718,9 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (autoShowHud) putExtra("auto_show_hud", true)
             }
         }
-        if (ChapterDownloader.isDownloaded(this, mangaTitle, ch.name)) {
-            executor.execute {
-                val offlineUri = ChapterDownloader.getChapterUri(this, mangaTitle, ch.name)
-                runOnUiThread { startActivity(buildIntent(offlineUri)) }
-            }
+        val cachedUri = ChapterDownloader.getCachedChapterUri(mangaTitle, ch.name)
+        if (cachedUri != null) {
+            startActivity(buildIntent(cachedUri))
         } else {
             startActivity(buildIntent(null))
         }

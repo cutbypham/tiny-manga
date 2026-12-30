@@ -21,6 +21,7 @@ object BackgroundPreloader {
         pool.execute {
             runCatching {
                 ExtensionHost.listInstalled(appCtx, forceRefresh = false)
+                ChapterDownloader.refreshAllDownloaded(appCtx)
                 val sorted = LibraryStore.loadAll(appCtx).values.sortedWith(
                     compareBy<LibraryEntry> { if (it.unreadCount > 0) 0 else 1 }
                         .thenBy { it.unreadCount }
@@ -63,6 +64,7 @@ object BackgroundPreloader {
                     val resume = SourceChapterFetcher.pickResumeChapter(cached.chapters) {
                         SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, entry.readChapterKeys)
                     } ?: continue
+                    if (ChapterDownloader.isDownloaded(appCtx, entry.title, resume.name)) continue
                     val httpSrc = ExtensionHost.getHttpSource(entry.sourceId, appCtx, entry.sourceName) as? HttpSource ?: continue
                     runCatching {
                         val comic = OnlineComicSource(
