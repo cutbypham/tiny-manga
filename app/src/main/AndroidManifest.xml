@@ -33,10 +33,21 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Generic 1-tap extension repo deep links (user-initiated, zero bundled URLs) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mihon" android:host="extension-store" />
+                <data android:scheme="mihon" android:host="add-repo" />
+                <data android:scheme="tachiyomi" android:host="extension-store" />
+                <data android:scheme="tachiyomi" android:host="add-repo" />
             </intent-filter>
         </activity>
 

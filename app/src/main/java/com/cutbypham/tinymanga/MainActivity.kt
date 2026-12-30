@@ -408,6 +408,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleAutoOpen(intent: Intent?) {
         if (intent == null) return
+        if (handleRepoDeepLink(intent)) return
 
         intent.getStringExtra("auto_tab")?.trim()?.lowercase(Locale.ROOT)?.let { tab ->
             when (tab) {
@@ -746,6 +747,46 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .show()
+    }
+
+    private fun handleRepoDeepLink(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val data = intent.data ?: return false
+        val schemeOk = data.scheme.equals("mihon", ignoreCase = true) ||
+            data.scheme.equals("tachiyomi", ignoreCase = true)
+        val hostOk = data.host.equals("extension-store", ignoreCase = true) ||
+            data.host.equals("add-repo", ignoreCase = true)
+        if (!schemeOk || !hostOk) return false
+
+        val rawUrl = data.getQueryParameter("url")?.trim().orEmpty()
+        intent.data = null
+        if (!rawUrl.startsWith("http://", ignoreCase = true) &&
+            !rawUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            Toast.makeText(this, "Invalid repo URL", Toast.LENGTH_SHORT).show()
+            return true
+        }
+
+        switchTab(Tab.BROWSE)
+        val normalized = ExtensionRepoClient.normalizeRepoUrl(rawUrl)
+        if (normalized in ExtensionRepoClient.getRepos(this)) {
+            Toast.makeText(this, "Repo already added — refreshing...", Toast.LENGTH_SHORT).show()
+            loadRepoExtensionsIfNeeded(forceRefresh = true)
+            return true
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Add Extension Repo?")
+            .setMessage("Add this extension repo to tiny-manga?\n\n$normalized")
+            .setPositiveButton("Add") { _, _ ->
+                ExtensionRepoClient.addRepo(this, normalized)
+                cachedRepoExtensions = emptyList()
+                loadRepoExtensionsIfNeeded(forceRefresh = true)
+                Toast.makeText(this, "Repo added — loading extensions...", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        return true
     }
 
     private fun promptAddRepoUrl() {
