@@ -311,18 +311,6 @@ class ReaderActivity : AppCompatActivity() {
 
         readerLoadingOverlay = findViewById(R.id.readerLoadingOverlay)
         tvReaderLoading = findViewById(R.id.tvReaderLoading)
-
-        // Show loading overlay on chapter open; hide when page 1 renders
-        showReaderLoading(true)
-
-        // Disable HUD buttons until page 1 renders
-        btnReaderBack.isEnabled = false
-        btnModeVertical.isEnabled = false
-        btnModePaged.isEnabled = false
-        btnHudWeb.isEnabled = false
-        hudOverlay.isClickable = false
-
-        // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
         WindowInsetsHelper.applySystemBarInsets(
             root = readerViewport,
             topViews = listOf(hudTopBar),
@@ -394,6 +382,9 @@ class ReaderActivity : AppCompatActivity() {
         btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
         btnHudWeb = findViewById<ImageButton>(R.id.btnHudWeb)
         btnHudWeb.setOnClickListener { openCurrentChapterInWebView() }
+
+        // Show loading overlay on chapter open; hide when page 1 renders
+        showReaderLoading(true)
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
