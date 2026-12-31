@@ -138,18 +138,19 @@ object ChapterDownloader {
                         source = source,
                         mangaTitle = mangaTitle,
                         chapter = ch,
-                        isCancelled = { mKey in cancelledMangas }
-                    ) { done, pages ->
-                        val st = DownloadStatus(
-                            mangaKey = mKey,
-                            chapterName = ch.name,
-                            donePages = done,
-                            totalPages = pages,
-                            remaining = pendingCounter.get()
-                        )
-                        activeStatus[mKey] = st
-                        emit(st)
-                    }
+                        isCancelled = { mKey in cancelledMangas },
+                        onProgress = { done, pages ->
+                            val st = DownloadStatus(
+                                mangaKey = mKey,
+                                chapterName = ch.name,
+                                donePages = done,
+                                totalPages = pages,
+                                remaining = pendingCounter.get()
+                            )
+                            activeStatus[mKey] = st
+                            emit(st)
+                        }
+                    )
                     if (res.isSuccess) {
                         okCounter.incrementAndGet()
                         emit(
@@ -330,7 +331,8 @@ object ChapterDownloader {
         mangaTitle: String,
         chapter: SChapter,
         isCancelled: () -> Boolean = { false },
-        onProgress: (done: Int, total: Int) -> Unit
+        onProgress: (done: Int, total: Int) -> Unit,
+        onFirstPageReady: (() -> Unit)? = null
     ): Result<Uri> = runCatching {
         val treeUri = StorageManager.getStorageTreeUri(context)
             ?: error("Set Storage Location in More first")
@@ -349,12 +351,48 @@ object ChapterDownloader {
             val crc = CRC32()
             val pageResults = arrayOfNulls<ByteArray>(pages.size)
             val extResults = arrayOfNulls<String>(pages.size)
+            val firstPageLatch = CountDownLatch(1)
+            var firstPageError: Throwable? = null
+
+            // ---- PHASE 1: Download page 1 FIRST (priority) ----
+            val page0 = pages[0]
+            val firstBytes = kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeout(55_000L) {
+                    if (page0.imageUrl.isNullOrBlank()) {
+                        page0.imageUrl = source.getImageUrl(page0)
+                    }
+                    source.getImage(page0).use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code} at page 1")
+                        val bytes = resp.body?.bytes() ?: error("Empty image body at page 1")
+                        if (PageDecoder.readBounds(bytes) == null) {
+                            error("Invalid image response at page 1")
+                        }
+                        bytes
+                    }
+                }
+            }
+            val firstExt = page0.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
+                ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
+            pageResults[0] = firstBytes
+            extResults[0] = firstExt
+            firstPageLatch.countDown()
+
+            // Signal that page 1 is ready (caller can open reader now if desired)
+            try {
+                onFirstPageReady?.invoke()
+            } catch (_: Exception) {
+                // UI callback failure shouldn't abort download
+            }
+
+            // ---- PHASE 2: Download remaining pages in parallel ----
+            val remainingIndices = (1 until pages.size)
             val semaphore = Semaphore(3)
-            val downloadExecutor = Executors.newFixedThreadPool(minOf(3, pages.size), AppThreads.factory("tm-dl-page"))
-            val downloadLatch = CountDownLatch(pages.size)
+            val downloadExecutor = Executors.newFixedThreadPool(minOf(3, remainingIndices.count()), AppThreads.factory("tm-dl-page"))
+            val downloadLatch = CountDownLatch(remainingIndices.count())
             var downloadError: Throwable? = null
 
-            pages.forEachIndexed { idx, page ->
+            for (idx in remainingIndices) {
+                val page = pages[idx]
                 downloadExecutor.execute {
                     try {
                         semaphore.acquire()
@@ -389,16 +427,34 @@ object ChapterDownloader {
             downloadLatch.await()
             downloadExecutor.shutdownNow()
 
+            if (firstPageError != null) throw firstPageError
             if (downloadError != null) throw downloadError
             if (isCancelled()) error("Cancelled")
 
             ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
-                for (idx in pages.indices) {
+                // Page 1 first
+                val bytes0 = pageResults[0] ?: error("Missing page data at 1")
+                val ext0 = extResults[0]
+                crc.reset()
+                crc.update(bytes0)
+                val entry0 = ZipEntry("0001.$ext0").apply {
+                    method = ZipEntry.STORED
+                    size = bytes0.size.toLong()
+                    compressedSize = bytes0.size.toLong()
+                    this.crc = crc.value
+                }
+                zip.putNextEntry(entry0)
+                zip.write(bytes0)
+                zip.closeEntry()
+                onProgress(1, pages.size)
+
+                // Remaining pages in order
+                for (idx in 1 until pages.size) {
                     val bytes = pageResults[idx] ?: error("Missing page data at ${idx + 1}")
                     val ext = extResults[idx]
                     crc.reset()
                     crc.update(bytes)
-                    val entry = ZipEntry("%04d.%s".format(idx + 1, ext)).apply {
+                    val entry = ZipEntry("%04d.$ext".format(idx + 1)).apply {
                         method = ZipEntry.STORED
                         size = bytes.size.toLong()
                         compressedSize = bytes.size.toLong()
@@ -435,6 +491,122 @@ object ChapterDownloader {
         } finally {
             runCatching { tmpFile.delete() }
         }
+    }
+
+    /**
+     * Download a chapter to a SAF folder as individual page images, page 1 first.
+     * Returns the folder treeUri so the reader can open immediately while pages 2+
+     * continue downloading in the background.
+     */
+    fun downloadToFolder(
+        context: Context,
+        source: HttpSource,
+        mangaTitle: String,
+        chapter: SChapter,
+        folderDocId: String,
+        treeUri: Uri,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (done: Int, total: Int) -> Unit,
+        onPageReady: (pageIndex: Int) -> Unit
+    ): Result<Uri> = runCatching {
+        val pages = kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(55_000L) {
+                source.getPageList(chapter)
+            }
+        }
+        if (pages.isEmpty()) error("No pages returned")
+
+        val pageResults = arrayOfNulls<ByteArray>(pages.size)
+        val extResults = arrayOfNulls<String>(pages.size)
+
+        // ---- PHASE 1: Page 1 FIRST ----
+        val page0 = pages[0]
+        val firstBytes = kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(55_000L) {
+                if (page0.imageUrl.isNullOrBlank()) {
+                    page0.imageUrl = source.getImageUrl(page0)
+                }
+                source.getImage(page0).use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code} at page 1")
+                    val bytes = resp.body?.bytes() ?: error("Empty image body at page 1")
+                    if (PageDecoder.readBounds(bytes) == null) {
+                        error("Invalid image response at page 1")
+                    }
+                    bytes
+                }
+            }
+        }
+        val firstExt = page0.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
+            ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
+        pageResults[0] = firstBytes
+        extResults[0] = firstExt
+
+        // Save page 1 to folder IMMEDIATELY so reader can open it
+        val page1FileName = "0001.$firstExt"
+        StorageManager.saveImageToFolder(context, treeUri, folderDocId, page1FileName, firstBytes)
+            ?: error("Cannot save page 1 to folder")
+        onPageReady(0)
+        onProgress(1, pages.size)
+
+        // ---- PHASE 2: Remaining pages in parallel ----
+        val remainingIndices = (1 until pages.size)
+        if (remainingIndices.isEmpty()) return@runCatching treeUri
+
+        val semaphore = Semaphore(3)
+        val downloadExecutor = Executors.newFixedThreadPool(
+            minOf(3, remainingIndices.count()),
+            AppThreads.factory("tm-dl-page-folder")
+        )
+        val downloadLatch = CountDownLatch(remainingIndices.count())
+        var downloadError: Throwable? = null
+
+        for (idx in remainingIndices) {
+            val page = pages[idx]
+            downloadExecutor.execute {
+                try {
+                    semaphore.acquire()
+                    if (isCancelled()) { downloadLatch.countDown(); return@execute }
+                    val bytes = kotlinx.coroutines.runBlocking {
+                        kotlinx.coroutines.withTimeout(55_000L) {
+                            if (page.imageUrl.isNullOrBlank()) {
+                                page.imageUrl = source.getImageUrl(page)
+                            }
+                            source.getImage(page).use { resp ->
+                                if (!resp.isSuccessful) error("HTTP ${resp.code} at page ${idx + 1}")
+                                val bytes = resp.body?.bytes() ?: error("Empty image body at page ${idx + 1}")
+                                if (PageDecoder.readBounds(bytes) == null) {
+                                    error("Invalid image response at page ${idx + 1}")
+                                }
+                                bytes
+                            }
+                        }
+                    }
+                    val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
+                        ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
+                    pageResults[idx] = bytes
+                    extResults[idx] = ext
+
+                    // Save each page to folder as it completes
+                    val pageFileName = "%04d.$ext".format(idx + 1)
+                    StorageManager.saveImageToFolder(context, treeUri, folderDocId, pageFileName, bytes)
+                        ?: error("Cannot save page ${idx + 1} to folder")
+                    onPageReady(idx)
+                    onProgress(idx + 1, pages.size)
+                } catch (t: Throwable) {
+                    downloadError = t
+                } finally {
+                    semaphore.release()
+                    downloadLatch.countDown()
+                }
+            }
+        }
+        downloadLatch.await()
+        downloadExecutor.shutdownNow()
+
+        if (downloadError != null) throw downloadError
+        if (isCancelled()) error("Cancelled")
+
+        return@runCatching treeUri
     }
 
     fun delete(context: Context, mangaTitle: String, chapterName: String): Boolean {

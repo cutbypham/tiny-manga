@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -891,12 +892,15 @@ class MangaDetailActivity : AppCompatActivity() {
         val chapterRefs = loadedChapters.map { ChapterSessionStore.ChapterRef(it.url, it.name, it.memo?.toString()) }
         val sessionToken = System.currentTimeMillis().toString()
         ChapterSessionStore.put(sessionToken, chapterRefs)
-        val buildIntent: (Uri?) -> Intent = { offlineUri ->
-            Intent(this, ReaderActivity::class.java).apply {
-                if (offlineUri != null) {
-                    putExtra(ReaderActivity.EXTRA_URI, offlineUri.toString())
-                    putExtra(ReaderActivity.EXTRA_IS_TREE, false)
-                }
+
+        val treeUri = StorageManager.getStorageTreeUri(this) ?: return
+
+        // If already downloaded as .cbz, open directly (existing behavior)
+        val cachedUri = ChapterDownloader.getCachedChapterUri(mangaTitle, ch.name)
+        if (cachedUri != null) {
+            val intent = Intent(this, ReaderActivity::class.java).apply {
+                putExtra(ReaderActivity.EXTRA_URI, cachedUri.toString())
+                putExtra(ReaderActivity.EXTRA_IS_TREE, false)
                 putExtra(ReaderActivity.EXTRA_SOURCE_ID, sourceId)
                 putExtra(ReaderActivity.EXTRA_SOURCE_NAME, sourceName)
                 putExtra(ReaderActivity.EXTRA_MANGA_URL, mangaUrl)
@@ -910,12 +914,60 @@ class MangaDetailActivity : AppCompatActivity() {
                 putExtra(ReaderActivity.EXTRA_FROM_DETAIL, true)
                 if (autoShowHud) putExtra("auto_show_hud", true)
             }
+            startActivity(intent)
+            return
         }
-        val cachedUri = ChapterDownloader.getCachedChapterUri(mangaTitle, ch.name)
-        if (cachedUri != null) {
-            startActivity(buildIntent(cachedUri))
-        } else {
-            startActivity(buildIntent(null))
+
+        // Not downloaded yet — blazing fast: download page 1 first, open reader immediately,
+        // remaining pages download in background to the folder
+        executor.execute {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findOrCreateSubdir(this, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@execute
+            val safeManga = StorageManager.sanitizeSegment(mangaTitle)
+            val mangaDocId = StorageManager.findOrCreateSubdir(this, treeUri, dlDocId, safeManga)
+                ?: return@execute
+            val chapterDocId = StorageManager.findOrCreateSubdir(this, treeUri, mangaDocId, StorageManager.sanitizeSegment(ch.name))
+                ?: return@execute
+
+            val httpSource = source as? HttpSource ?: return@execute
+
+            ChapterDownloader.downloadToFolder(
+                context = this,
+                source = httpSource,
+                mangaTitle = mangaTitle,
+                chapter = ch,
+                folderDocId = chapterDocId,
+                treeUri = treeUri,
+                onProgress = { _, _ -> },
+                onPageReady = { pageIdx ->
+                    runOnUiThread {
+                        val intent = Intent(this@MangaDetailActivity, ReaderActivity::class.java).apply {
+                            putExtra(ReaderActivity.EXTRA_URI, treeUri.toString())
+                            putExtra(ReaderActivity.EXTRA_IS_TREE, true)
+                            putExtra(ReaderActivity.EXTRA_PARTIAL_MODE, true)
+                            putExtra(ReaderActivity.EXTRA_SOURCE_ID, sourceId)
+                            putExtra(ReaderActivity.EXTRA_SOURCE_NAME, sourceName)
+                            putExtra(ReaderActivity.EXTRA_MANGA_URL, mangaUrl)
+                            putExtra(ReaderActivity.EXTRA_MANGA_THUMB, thumbUrl ?: "")
+                            putExtra(ReaderActivity.EXTRA_CHAPTER_URL, ch.url)
+                            putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
+                            putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, ch.memo?.toString() ?: "")
+                            putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
+                            putExtra(ReaderActivity.EXTRA_SESSION_TOKEN, sessionToken)
+                            putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
+                            putExtra(ReaderActivity.EXTRA_FROM_DETAIL, true)
+                            if (autoShowHud) putExtra("auto_show_hud", true)
+                        }
+                        startActivity(intent)
+                    }
+                }
+            )
+            .onFailure { err ->
+                runOnUiThread {
+                    Toast.makeText(this, "Download failed: ${err.message.orEmpty()}", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 

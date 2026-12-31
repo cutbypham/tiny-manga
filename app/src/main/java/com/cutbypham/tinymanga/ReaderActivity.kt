@@ -4,6 +4,8 @@ import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -59,6 +61,9 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_CHAPTER_INDEX = "extra_chapter_index"
         const val EXTRA_FROM_DETAIL = "extra_from_detail"
         const val EXTRA_SESSION_TOKEN = "extra_session_token"
+        const val EXTRA_PARTIAL_MODE = "extra_partial_mode"
+        const val EXTRA_PARTIAL_REFRESH_MS = "extra_partial_refresh_ms"
+        const val PARTIAL_REFRESH_MS: Long = 2000L
 
         private const val VIEW_TYPE_PAGE = 0
         private const val VIEW_TYPE_TRANSITION = 1
@@ -211,6 +216,25 @@ class ReaderActivity : AppCompatActivity() {
     private var pendingRestoreOffset: Boolean = false
     private var initialRestoreAdapterPos: Int = RecyclerView.NO_POSITION
     private var lastScrollDy: Int = 0
+
+    // Partial folder mode: reader opens while pages download in background
+    private var partialMode: Boolean = false
+    private var partialFolderSource: ComicSource? = null
+    private var partialKnownPageCount: Int = 0
+    private val partialRefreshHandler = Handler(Looper.getMainLooper())
+    private val partialRefreshRunnable: Runnable = Runnable {
+        if (!partialMode || partialFolderSource == null) return@Runnable
+        val folderSource = partialFolderSource
+        if (folderSource !is FolderComicSource) return@Runnable
+        val oldCount = partialKnownPageCount
+        folderSource.refreshPages()
+        val newCount = folderSource.pageCount
+        if (newCount > oldCount) {
+            partialKnownPageCount = newCount
+            appendNewPages(oldCount, newCount)
+        }
+        partialRefreshHandler.postDelayed(partialRefreshRunnable, PARTIAL_REFRESH_MS)
+    }
 
     private var stripScale: Float = 1f
     private var stripTx: Float = 0f
@@ -663,6 +687,15 @@ class ReaderActivity : AppCompatActivity() {
                 loadedChapters.add(loaded)
                 rebuildInitialItems(loaded)
 
+                // Partial folder mode: open immediately with page 1, background-fetch the rest
+                if (intent.getBooleanExtra(EXTRA_PARTIAL_MODE, false)) {
+                    partialMode = true
+                    partialFolderSource = loaded.source
+                    partialKnownPageCount = loaded.source.pageCount
+                    partialRefreshHandler.postDelayed(partialRefreshRunnable, PARTIAL_REFRESH_MS)
+                    Log.i("TinyMangaPerf", "Partial mode: opened with ${partialKnownPageCount} pages, refreshing every ${PARTIAL_REFRESH_MS}ms")
+                }
+
                 Log.i(
                     "TinyMangaPerf",
                     "ReaderPageList: ${SystemClock.elapsedRealtime() - openStartMs}ms (${loaded.source.pageCount} pages, offline=${loaded.isOffline}, cached=${(loaded.source as? OnlineComicSource)?.pageListFromCache})"
@@ -875,6 +908,23 @@ class ReaderActivity : AppCompatActivity() {
                 )
             )
         }
+    }
+
+    private fun appendNewPages(fromIndex: Int, toIndex: Int) {
+        val adapter = streamAdapter ?: return
+        val ch = loadedChapters.firstOrNull() ?: return
+        if (fromIndex >= toIndex) return
+
+        val additions = mutableListOf<ReaderItem>()
+        for (i in fromIndex until toIndex) {
+            additions.addAll(buildPageItemsForPage(ch, i))
+        }
+
+        val oldSize = streamItems.size
+        streamItems.addAll(additions)
+        adapter.notifyItemRangeInserted(oldSize, additions.size)
+
+        Log.i("TinyMangaPerf", "Partial mode: appended pages $fromIndex until $toIndex (+${additions.size})")
     }
 
     private fun rebuildInitialItems(ch: LoadedChapter) {
@@ -1455,6 +1505,8 @@ class ReaderActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         persistProgress()
+        partialRefreshHandler.removeCallbacks(partialRefreshRunnable)
+        partialMode = false
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

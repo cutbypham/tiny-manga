@@ -161,6 +161,58 @@ object StorageManager {
             }?.docId
     }
 
+    fun saveImageToFolder(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        fileName: String,
+        bytes: ByteArray
+    ): Uri? {
+        val resolver = context.contentResolver
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+
+        // Staging write so the previous valid file is never destroyed on failure
+        val stagingName = "$fileName.part"
+        val stagingUri = DocumentsContract.createDocument(resolver, parentDocUri, "image/jpeg", stagingName)
+            ?: return null
+        resolver.openOutputStream(stagingUri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+        } ?: error("Cannot open staging stream for $stagingName")
+
+        // Delete old if exists
+        findChildDocId(context, treeUri, parentDocId, fileName)?.let { oldId ->
+            runCatching {
+                DocumentsContract.deleteDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, oldId)
+                )
+            }
+        }
+
+        // Create final document
+        val docUri = DocumentsContract.createDocument(resolver, parentDocUri, "image/jpeg", fileName)
+            ?: return null
+        resolver.openOutputStream(docUri)?.use { out ->
+            resolver.openInputStream(stagingUri)?.use { input ->
+                input.copyTo(out, bufferSize = 64 * 1024)
+            }
+            out.flush()
+        } ?: error("Cannot open final stream for $fileName")
+
+        // Clean up staging
+        findChildDocId(context, treeUri, parentDocId, stagingName)?.let { stagingId ->
+            runCatching {
+                DocumentsContract.deleteDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, stagingId)
+                )
+            }
+        }
+
+        return docUri
+    }
+
     fun createOrReplaceFile(
         context: Context,
         treeUri: Uri,

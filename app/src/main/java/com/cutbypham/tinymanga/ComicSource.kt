@@ -248,15 +248,22 @@ private class CbzComicSource(context: Context, uri: Uri) : ComicSource {
     }
 }
 
-private class FolderComicSource(
+internal class FolderComicSource(
     private val context: Context,
-    treeUri: Uri
+    private val treeUri: Uri
 ) : ComicSource {
     override val title: String
-    private val pageUris: List<Uri>
+    private val pageUris: MutableList<Uri> = mutableListOf()
+    private val docId: String
 
     init {
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        docId = DocumentsContract.getTreeDocumentId(treeUri)
+        refreshPages()
+        title = docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "Folder" }
+    }
+
+    /** Re-scan the folder for new pages (called while downloading in background). */
+    fun refreshPages() {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val entries = mutableListOf<Pair<String, Uri>>()
 
@@ -285,8 +292,8 @@ private class FolderComicSource(
             }
         }
 
-        pageUris = entries.sortedWith(compareBy(NaturalSort) { it.first }).map { it.second }
-        title = docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "Folder" }
+        pageUris.clear()
+        pageUris.addAll(entries.sortedWith(compareBy(NaturalSort) { it.first }).map { it.second })
     }
 
     override val pageCount: Int
