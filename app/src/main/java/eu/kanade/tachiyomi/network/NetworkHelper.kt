@@ -33,7 +33,8 @@ class NetworkHelper(val context: Context? = null) {
             maxRequests = 64
             maxRequestsPerHost = 12
         }
-        OkHttpClient.Builder()
+        val httpCacheDir = appContextRef?.cacheDir
+        val builder = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
             .cookieJar(cookieJar)
@@ -51,7 +52,10 @@ class NetworkHelper(val context: Context? = null) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(65, TimeUnit.SECONDS)
-            .build()
+        httpCacheDir?.let { dir ->
+            builder.cache(okhttp3.Cache(dir, 50L * 1024 * 1024))
+        }
+        builder.build()
     }
 
     /**

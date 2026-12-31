@@ -40,9 +40,12 @@ object ReaderMemoryCache {
         }
         val gb = 1024L * 1024L * 1024L
         val targetKb = when {
+            totalMem >= 8L * gb -> 256 * 1024
             totalMem >= 6L * gb -> 192 * 1024
             totalMem >= 4L * gb -> 144 * 1024
-            else -> minOf((Runtime.getRuntime().maxMemory() / 1024 / 3).toInt(), 96 * 1024)
+            totalMem >= 3L * gb -> 128 * 1024
+            totalMem >= 2L * gb -> 96 * 1024
+            else -> minOf((Runtime.getRuntime().maxMemory() / 1024 / 3).toInt(), 64 * 1024)
                 .coerceAtLeast(32 * 1024)
         }
         bitmapCache = createCache(targetKb)

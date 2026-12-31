@@ -1812,17 +1812,23 @@ class ReaderActivity : AppCompatActivity() {
         val runnable = PrioritizedDecodeRunnable(prio, decodeSeq.incrementAndGet()) {
             var decoded: DecodedPage? = null
             try {
-                if (streamGeneration.get() == generation) {
-                    if (prefetch) {
-                        val chDist = abs(ch.chapterIdx - volatileActiveChapterIdx)
-                        val tooFar = (ch.chapterIdx != volatileActiveChapterIdx && chDist > 1) ||
-                            (ch.chapterIdx == volatileActiveChapterIdx && abs(pageIdx - volatileActivePageIndex) > 5)
-                        if (tooFar) return@PrioritizedDecodeRunnable
-                    }
-                    decoded = PageDecoder.decode(ch.source, pageIdx, targetWidth)
-                    if (decoded != null && streamGeneration.get() == generation) {
-                        ReaderMemoryCache.putPage(ch.chapterKey, pageIdx, targetWidth, decoded)
-                    }
+                if (streamGeneration.get() != generation) return@PrioritizedDecodeRunnable
+                // Cancel stale decodes: skip pages that have scrolled out of view
+                val chIdx = ch.chapterIdx
+                val idx = pageIdx
+                val activeChIdx = volatileActiveChapterIdx
+                val activePage = volatileActivePageIndex
+                if (chIdx != activeChIdx && abs(chIdx - activeChIdx) > 1) return@PrioritizedDecodeRunnable
+                if (chIdx == activeChIdx && abs(idx - activePage) > 5) return@PrioritizedDecodeRunnable
+                if (prefetch) {
+                    val chDist = abs(ch.chapterIdx - volatileActiveChapterIdx)
+                    val tooFar = (ch.chapterIdx != volatileActiveChapterIdx && chDist > 1) ||
+                        (ch.chapterIdx == volatileActiveChapterIdx && abs(pageIdx - volatileActivePageIndex) > 5)
+                    if (tooFar) return@PrioritizedDecodeRunnable
+                }
+                decoded = PageDecoder.decode(ch.source, pageIdx, targetWidth)
+                if (decoded != null && streamGeneration.get() == generation) {
+                    ReaderMemoryCache.putPage(ch.chapterKey, pageIdx, targetWidth, decoded)
                 }
             } finally {
                 inFlightDecodes.remove(key, created)
