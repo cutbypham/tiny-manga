@@ -2,24 +2,204 @@ package com.cutbypham.tinymanga
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
+import android.widget.Toast
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+data class DownloadStatus(
+    val mangaKey: String,
+    val chapterName: String,
+    val donePages: Int,
+    val totalPages: Int,
+    val remaining: Int,
+    val completedChapter: Boolean = false,
+    val batchFinished: Boolean = false,
+    val deletedChapter: Boolean = false,
+    val error: String? = null
+)
+
+data class DownloadStats(
+    val chapterCount: Int,
+    val totalBytes: Long,
+    val hasStorageFolder: Boolean
+)
+
+data class DownloadCleanupResult(
+    val deletedChapters: Int,
+    val freedBytes: Long
+)
 
 /**
  * Downloads online chapter pages as STORED (uncompressed) CBZ archives into the
  * user-selected custom storage folder (`<StorageLocation>/downloads/<Manga>/<Chapter>.cbz`).
  *
- * Uses a fast in-memory URI index so both `isDownloaded()` and chapter opening
- * hit zero SAF IPC calls on the UI thread.
+ * Uses a process-wide background queue so downloads keep running after leaving
+ * MangaDetailActivity or switching back to Main, plus a fast in-memory URI index.
  */
 object ChapterDownloader {
+    private const val PREFS_NAME = "tiny_manga_prefs"
+    private const val KEY_AUTO_DELETE_AFTER_READ = "auto_delete_downloaded_after_read"
+
     private val downloadedUriCache = ConcurrentHashMap<String, ConcurrentHashMap<String, Uri>>()
+    private val downloadExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-dl-queue"))
+    private val cleanupExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-dl-cleanup"))
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val listeners = CopyOnWriteArrayList<(DownloadStatus) -> Unit>()
+    private val queuedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val pendingByManga = ConcurrentHashMap<String, AtomicInteger>()
+    private val okByManga = ConcurrentHashMap<String, AtomicInteger>()
+    private val totalByManga = ConcurrentHashMap<String, AtomicInteger>()
+    private val activeStatus = ConcurrentHashMap<String, DownloadStatus>()
+    private val cancelledMangas = ConcurrentHashMap.newKeySet<String>()
+
+    fun isAutoDeleteAfterRead(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_DELETE_AFTER_READ, false)
+
+    fun setAutoDeleteAfterRead(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_DELETE_AFTER_READ, enabled)
+            .apply()
+    }
+
+    fun cancelAll() {
+        for ((mKey, counter) in pendingByManga) {
+            if (counter.get() > 0) cancelledMangas.add(mKey)
+        }
+        activeStatus.clear()
+    }
+
+    fun addListener(listener: (DownloadStatus) -> Unit) {
+        if (!listeners.contains(listener)) listeners.add(listener)
+    }
+
+    fun removeListener(listener: (DownloadStatus) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    fun isDownloading(mangaTitle: String): Boolean =
+        (pendingByManga[mangaKey(mangaTitle)]?.get() ?: 0) > 0
+
+    fun activeStatusFor(mangaTitle: String): DownloadStatus? =
+        activeStatus[mangaKey(mangaTitle)]
+
+    fun cancelForManga(mangaTitle: String) {
+        val mKey = mangaKey(mangaTitle)
+        cancelledMangas.add(mKey)
+        activeStatus.remove(mKey)
+    }
+
+    private fun emit(status: DownloadStatus) {
+        mainHandler.post {
+            for (l in listeners) l(status)
+        }
+    }
+
+    fun enqueue(
+        context: Context,
+        source: HttpSource,
+        mangaTitle: String,
+        chapters: List<SChapter>
+    ): Int {
+        val appCtx = context.applicationContext
+        val mKey = mangaKey(mangaTitle)
+        cancelledMangas.remove(mKey)
+        val pendingCounter = pendingByManga.getOrPut(mKey) { AtomicInteger(0) }
+        val okCounter = okByManga.getOrPut(mKey) { AtomicInteger(0) }
+        val totalCounter = totalByManga.getOrPut(mKey) { AtomicInteger(0) }
+
+        var added = 0
+        for (ch in chapters) {
+            val cKey = chapterKey(ch.name)
+            val qKey = "$mKey|$cKey"
+            if (isDownloaded(appCtx, mangaTitle, ch.name) || !queuedKeys.add(qKey)) continue
+            added++
+            pendingCounter.incrementAndGet()
+            totalCounter.incrementAndGet()
+            downloadExecutor.execute {
+                try {
+                    if (mKey in cancelledMangas) return@execute
+                    val res = download(
+                        context = appCtx,
+                        source = source,
+                        mangaTitle = mangaTitle,
+                        chapter = ch,
+                        isCancelled = { mKey in cancelledMangas }
+                    ) { done, pages ->
+                        val st = DownloadStatus(
+                            mangaKey = mKey,
+                            chapterName = ch.name,
+                            donePages = done,
+                            totalPages = pages,
+                            remaining = pendingCounter.get()
+                        )
+                        activeStatus[mKey] = st
+                        emit(st)
+                    }
+                    if (res.isSuccess) {
+                        okCounter.incrementAndGet()
+                        emit(
+                            DownloadStatus(
+                                mangaKey = mKey,
+                                chapterName = ch.name,
+                                donePages = 0,
+                                totalPages = 0,
+                                remaining = (pendingCounter.get() - 1).coerceAtLeast(0),
+                                completedChapter = true
+                            )
+                        )
+                    } else if (mKey !in cancelledMangas) {
+                        emit(
+                            DownloadStatus(
+                                mangaKey = mKey,
+                                chapterName = ch.name,
+                                donePages = 0,
+                                totalPages = 0,
+                                remaining = (pendingCounter.get() - 1).coerceAtLeast(0),
+                                error = res.exceptionOrNull()?.message ?: "Download failed"
+                            )
+                        )
+                    }
+                } finally {
+                    queuedKeys.remove(qKey)
+                    val left = pendingCounter.decrementAndGet().coerceAtLeast(0)
+                    if (left == 0) {
+                        val wasCancelled = cancelledMangas.remove(mKey)
+                        val ok = okCounter.getAndSet(0)
+                        val tot = totalCounter.getAndSet(0)
+                        activeStatus.remove(mKey)
+                        emit(
+                            DownloadStatus(
+                                mangaKey = mKey,
+                                chapterName = ch.name,
+                                donePages = 0,
+                                totalPages = 0,
+                                remaining = 0,
+                                batchFinished = true
+                            )
+                        )
+                        mainHandler.post {
+                            val msg = if (wasCancelled) "Downloads cancelled" else "Downloaded $ok/$tot chapter(s)"
+                            Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+        return added
+    }
 
     fun clearCache() {
         downloadedUriCache.clear()
@@ -89,6 +269,38 @@ object ChapterDownloader {
     fun isDownloaded(context: Context, mangaTitle: String, chapterName: String): Boolean =
         getCachedChapterUri(mangaTitle, chapterName) != null
 
+    fun listDownloadedChapters(context: Context, mangaTitle: String): List<SChapter> {
+        val normManga = mangaKey(mangaTitle)
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return emptyList()
+        val safeManga = StorageManager.sanitizeSegment(mangaTitle)
+        val names = mutableListOf<String>()
+        val map = ConcurrentHashMap<String, Uri>()
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching
+            val mangaDocId = StorageManager.findSubdir(context, treeUri, dlDocId, safeManga)
+                ?: return@runCatching
+            StorageManager.listChildren(context, treeUri, mangaDocId).forEach { entry ->
+                if (entry.name.endsWith(".cbz", ignoreCase = true) && entry.size > 0L) {
+                    val base = entry.name.removeSuffix(".cbz")
+                    names.add(base)
+                    map[ProgressStore.normalizeId(base)] = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
+                }
+            }
+        }
+        downloadedUriCache[normManga] = map
+        return names
+            .sortedWith(NaturalSort.reversed())
+            .map { base ->
+                SChapter.create().apply {
+                    url = "offline://${ProgressStore.normalizeId(base)}"
+                    name = base
+                    scanlator = "Offline"
+                }
+            }
+    }
+
     fun getChapterUri(context: Context, mangaTitle: String, chapterName: String): Uri? {
         getCachedChapterUri(mangaTitle, chapterName)?.let { return it }
         val treeUri = StorageManager.getStorageTreeUri(context) ?: return null
@@ -112,13 +324,14 @@ object ChapterDownloader {
         source: HttpSource,
         mangaTitle: String,
         chapter: SChapter,
+        isCancelled: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit
     ): Result<Uri> = runCatching {
         val treeUri = StorageManager.getStorageTreeUri(context)
             ?: error("Set Storage Location in More first")
 
         val pages = kotlinx.coroutines.runBlocking {
-            kotlinx.coroutines.withTimeout(30_000L) {
+            kotlinx.coroutines.withTimeout(55_000L) {
                 source.getPageList(chapter)
             }
         }
@@ -131,18 +344,20 @@ object ChapterDownloader {
             val crc = CRC32()
             ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
                 pages.forEachIndexed { idx, page ->
+                    if (isCancelled()) error("Cancelled")
                     val bytes = kotlinx.coroutines.runBlocking {
-                        kotlinx.coroutines.withTimeout(30_000L) {
+                        kotlinx.coroutines.withTimeout(55_000L) {
                             if (page.imageUrl.isNullOrBlank()) {
                                 page.imageUrl = source.getImageUrl(page)
                             }
                             source.getImage(page).use { resp ->
+                                if (!resp.isSuccessful) error("HTTP ${resp.code} at page ${idx + 1}")
                                 resp.body?.bytes() ?: error("Empty image body at page ${idx + 1}")
                             }
                         }
                     }
                     val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
-                        ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                        ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
                     crc.reset()
                     crc.update(bytes)
                     val entry = ZipEntry("%04d.%s".format(idx + 1, ext)).apply {
@@ -186,6 +401,8 @@ object ChapterDownloader {
 
     fun delete(context: Context, mangaTitle: String, chapterName: String): Boolean {
         var deleted = false
+        val mKey = mangaKey(mangaTitle)
+        val cKey = chapterKey(chapterName)
         val treeUri = StorageManager.getStorageTreeUri(context)
         if (treeUri != null) {
             val safeManga = StorageManager.sanitizeSegment(mangaTitle)
@@ -205,9 +422,221 @@ object ChapterDownloader {
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     )
                 }
+                if (deleted && mangaDocId != null && !isDownloading(mangaTitle)) {
+                    if (StorageManager.listChildren(context, treeUri, mangaDocId).isEmpty()) {
+                        runCatching {
+                            DocumentsContract.deleteDocument(
+                                context.contentResolver,
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, mangaDocId)
+                            )
+                        }
+                    }
+                }
             }
         }
-        downloadedUriCache[mangaKey(mangaTitle)]?.remove(chapterKey(chapterName))
+        downloadedUriCache[mKey]?.let { map ->
+            map.remove(cKey)
+            if (map.isEmpty()) downloadedUriCache.remove(mKey)
+        }
+        if (deleted) {
+            emit(
+                DownloadStatus(
+                    mangaKey = mKey,
+                    chapterName = chapterName,
+                    donePages = 0,
+                    totalPages = 0,
+                    remaining = pendingByManga[mKey]?.get() ?: 0,
+                    deletedChapter = true
+                )
+            )
+        }
         return deleted
+    }
+
+    fun deleteAsync(context: Context, mangaTitle: String, chapterName: String, knownOffline: Boolean = false) {
+        val appCtx = context.applicationContext
+        cleanupExecutor.execute {
+            val mKey = mangaKey(mangaTitle)
+            val cKey = chapterKey(chapterName)
+            if (!knownOffline && downloadedUriCache.containsKey(mKey) && downloadedUriCache[mKey]?.containsKey(cKey) != true) {
+                return@execute
+            }
+            delete(appCtx, mangaTitle, chapterName)
+        }
+    }
+
+    fun getDownloadsStats(context: Context): DownloadStats {
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return DownloadStats(0, 0L, false)
+        var count = 0
+        var totalBytes = 0L
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching
+            StorageManager.listChildren(context, treeUri, dlDocId).forEach { entry ->
+                if (entry.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    StorageManager.listChildren(context, treeUri, entry.docId).forEach { child ->
+                        if (child.name.endsWith(".cbz", ignoreCase = true) && child.size > 0L) {
+                            count++
+                            totalBytes += child.size
+                        }
+                    }
+                } else if (entry.name.endsWith(".cbz", ignoreCase = true) && entry.size > 0L) {
+                    count++
+                    totalBytes += entry.size
+                }
+            }
+        }
+        return DownloadStats(count, totalBytes, true)
+    }
+
+    fun clearReadAndOrphanedDownloads(context: Context): DownloadCleanupResult {
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return DownloadCleanupResult(0, 0L)
+        val allEntries = LibraryStore.loadAllRaw(context).values.toList()
+        var deletedCount = 0
+        var freedBytes = 0L
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching
+            StorageManager.listChildren(context, treeUri, dlDocId).forEach { dir ->
+                if (dir.name == ".nomedia") return@forEach
+                if (dir.mime != DocumentsContract.Document.MIME_TYPE_DIR) return@forEach
+                val dirNorm = ProgressStore.normalizeId(dir.name)
+                val matching = allEntries.filter { entry ->
+                    StorageManager.sanitizeSegment(entry.title).equals(dir.name, ignoreCase = true) ||
+                        ProgressStore.normalizeId(entry.title) == dirNorm
+                }
+                if (isDownloading(dir.name) || matching.any { isDownloading(it.title) }) return@forEach
+
+                val children = StorageManager.listChildren(context, treeUri, dir.docId)
+                val cachedByEntry = if (matching.isNotEmpty()) {
+                    matching.map { entry ->
+                        entry to (ChapterCache.load(context, entry.sourceId, entry.mangaUrl)?.chapters.orEmpty())
+                    }
+                } else {
+                    emptyList()
+                }
+                var remainingFiles = 0
+                for (child in children) {
+                    if (child.mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                        !child.name.endsWith(".cbz", ignoreCase = true)
+                    ) {
+                        remainingFiles++
+                        continue
+                    }
+                    val baseName = child.name.substring(0, child.name.length - 4)
+                    val baseNorm = ProgressStore.normalizeId(baseName)
+                    val shouldDelete = if (matching.isEmpty()) {
+                        true
+                    } else {
+                        val synth = SChapter.create().apply {
+                            url = ""
+                            name = baseName
+                            chapter_number = -1f
+                        }
+                        cachedByEntry.any { (entry, cachedChapters) ->
+                            SourceChapterFetcher.isChapterRead(synth, entry.readChapterUrls, entry.readChapterKeys) ||
+                                cachedChapters.any { ch ->
+                                    (StorageManager.sanitizeSegment(ch.name).equals(baseName, ignoreCase = true) ||
+                                        ProgressStore.normalizeId(ch.name) == baseNorm) &&
+                                        SourceChapterFetcher.isChapterRead(ch, entry.readChapterUrls, entry.readChapterKeys)
+                                }
+                        }
+                    }
+                    if (shouldDelete) {
+                        val ok = runCatching {
+                            DocumentsContract.deleteDocument(
+                                context.contentResolver,
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, child.docId)
+                            )
+                        }.getOrDefault(false)
+                        if (ok) {
+                            deletedCount++
+                            freedBytes += child.size.coerceAtLeast(0L)
+                            downloadedUriCache[dirNorm]?.remove(baseNorm)
+                            matching.forEach { downloadedUriCache[mangaKey(it.title)]?.remove(baseNorm) }
+                        } else {
+                            remainingFiles++
+                        }
+                    } else {
+                        remainingFiles++
+                    }
+                }
+                if (remainingFiles == 0) {
+                    runCatching {
+                        DocumentsContract.deleteDocument(
+                            context.contentResolver,
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, dir.docId)
+                        )
+                    }
+                    downloadedUriCache.remove(dirNorm)
+                    matching.forEach { entry ->
+                        val mk = mangaKey(entry.title)
+                        if (downloadedUriCache[mk]?.isEmpty() == true) downloadedUriCache.remove(mk)
+                    }
+                }
+            }
+        }
+        return DownloadCleanupResult(deletedCount, freedBytes)
+    }
+
+    fun clearAllDownloads(context: Context): DownloadCleanupResult {
+        cancelAll()
+        val treeUri = StorageManager.getStorageTreeUri(context) ?: return DownloadCleanupResult(0, 0L)
+        var deletedCount = 0
+        var freedBytes = 0L
+        runCatching {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val dlDocId = StorageManager.findSubdir(context, treeUri, rootDocId, StorageManager.DIR_DOWNLOADS)
+                ?: return@runCatching
+            StorageManager.listChildren(context, treeUri, dlDocId).forEach { entry ->
+                if (entry.name == ".nomedia") return@forEach
+                if (entry.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    var keptNomedia = false
+                    StorageManager.listChildren(context, treeUri, entry.docId).forEach { child ->
+                        if (child.name == ".nomedia") {
+                            keptNomedia = true
+                            return@forEach
+                        }
+                        val ok = runCatching {
+                            DocumentsContract.deleteDocument(
+                                context.contentResolver,
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, child.docId)
+                            )
+                        }.getOrDefault(false)
+                        if (ok && child.name.endsWith(".cbz", ignoreCase = true)) {
+                            deletedCount++
+                            freedBytes += child.size.coerceAtLeast(0L)
+                        }
+                    }
+                    if (!keptNomedia) {
+                        runCatching {
+                            DocumentsContract.deleteDocument(
+                                context.contentResolver,
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
+                            )
+                        }
+                    }
+                } else if (entry.name.endsWith(".cbz", ignoreCase = true)) {
+                    val ok = runCatching {
+                        DocumentsContract.deleteDocument(
+                            context.contentResolver,
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
+                        )
+                    }.getOrDefault(false)
+                    if (ok) {
+                        deletedCount++
+                        freedBytes += entry.size.coerceAtLeast(0L)
+                    }
+                }
+            }
+        }
+        downloadedUriCache.clear()
+        runCatching {
+            val tmpDir = File(context.cacheDir, "dl_tmp")
+            if (tmpDir.exists()) tmpDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
+        return DownloadCleanupResult(deletedCount, freedBytes)
     }
 }

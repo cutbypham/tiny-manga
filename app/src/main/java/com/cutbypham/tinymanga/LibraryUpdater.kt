@@ -4,12 +4,14 @@ import android.content.Context
 import eu.kanade.tachiyomi.source.model.SManga
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 data class UpdateSummary(
     val checked: Int,
     val foundNew: Int,
-    val missingSources: Int
+    val missingSources: Int,
+    val cancelled: Boolean = false
 )
 
 /**
@@ -21,6 +23,13 @@ object LibraryUpdater {
     private const val KEY_AUTO_UPDATE = "auto_update_enabled"
     private const val KEY_LAST_AUTO_MS = "last_auto_update_ms"
     const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private val cancelRequested = AtomicBoolean(false)
+
+    fun cancelUpdate() {
+        cancelRequested.set(true)
+    }
+
+    fun isCancelled(): Boolean = cancelRequested.get()
 
     fun isAutoUpdateEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -68,6 +77,7 @@ object LibraryUpdater {
             return UpdateSummary(0, 0, 0)
         }
         ExtensionHost.listInstalled(appCtx)
+        cancelRequested.set(false)
         val done = AtomicInteger(0)
         val foundNew = AtomicInteger(0)
         val missingSources = AtomicInteger(0)
@@ -77,6 +87,7 @@ object LibraryUpdater {
         for (entry in entries) {
             pool.execute {
                 try {
+                    if (cancelRequested.get()) return@execute
                     val src = ExtensionHost.getSource(entry.sourceId, appCtx, entry.sourceName)
                     if (src == null) {
                         missingSources.incrementAndGet()
@@ -89,7 +100,6 @@ object LibraryUpdater {
                             SourceChapterFetcher.fetch(src, manga, entry.readChapterUrls, entry.readChapterKeys)
                         }.getOrNull()
                         if (res != null) {
-                            val allReadKeys = entry.readChapterKeys + res.discoveredReadKeys
                             ChapterCache.save(
                                 context = appCtx,
                                 sourceId = entry.sourceId,
@@ -102,21 +112,14 @@ object LibraryUpdater {
                                     chapters = res.chapters
                                 )
                             )
-                            val unreadNow = res.chapters.count {
-                                !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, allReadKeys)
-                            }
-                            val diff = (res.chapters.size - entry.knownChapters).coerceAtLeast(0)
-                            if (diff > 0) foundNew.addAndGet(diff)
-                            LibraryStore.upsert(
-                                appCtx,
-                                entry.copy(
-                                    knownChapters = res.chapters.size,
-                                    unreadCount = unreadNow,
-                                    readChapterKeys = allReadKeys,
-                                    lastCheckedAt = ProgressStore.nowIso(),
-                                    updatedAt = ProgressStore.nowIso()
-                                )
+                            val diff = LibraryStore.applyLibraryUpdate(
+                                context = appCtx,
+                                seriesId = entry.id,
+                                chapters = res.chapters,
+                                discoveredReadKeys = res.discoveredReadKeys,
+                                thumbnailUrl = res.mangaDetails?.thumbnail_url
                             )
+                            if (diff > 0) foundNew.addAndGet(diff)
                         }
                     }
                 } finally {
@@ -128,7 +131,8 @@ object LibraryUpdater {
         }
         latch.await()
         pool.shutdownNow()
-        if (recordTimestamp) recordAutoUpdateNow(appCtx)
-        return UpdateSummary(entries.size, foundNew.get(), missingSources.get())
+        val wasCancelled = cancelRequested.get()
+        if (recordTimestamp && !wasCancelled) recordAutoUpdateNow(appCtx)
+        return UpdateSummary(done.get(), foundNew.get(), missingSources.get(), cancelled = wasCancelled)
     }
 }

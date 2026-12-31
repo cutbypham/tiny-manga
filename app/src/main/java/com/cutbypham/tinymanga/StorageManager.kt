@@ -65,8 +65,33 @@ object StorageManager {
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .replace(Regex("\\s+"), " ")
             .trim(' ', '.')
-            .take(100)
-        return cleaned.ifBlank { "untitled" }
+        if (cleaned.length <= 100 && cleaned.toByteArray(Charsets.UTF_8).size <= 180) {
+            return cleaned.ifBlank { "untitled" }
+        }
+        val sb = StringBuilder()
+        var bytes = 0
+        for (ch in cleaned) {
+            val chStr = ch.toString()
+            val chBytes = chStr.toByteArray(Charsets.UTF_8).size
+            if (bytes + chBytes > 170) break
+            sb.append(ch)
+            bytes += chBytes
+        }
+        val prefix = sb.toString().trim(' ', '.').ifBlank { "untitled" }
+        return "${prefix}_${shortHash6(name)}"
+    }
+
+    private fun shortHash6(input: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        val hex = "0123456789abcdef"
+        val out = CharArray(6)
+        for (i in 0 until 3) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = hex[v ushr 4]
+            out[i * 2 + 1] = hex[v and 0x0F]
+        }
+        return String(out)
     }
 
     fun ensureSubfolders(context: Context) {

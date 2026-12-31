@@ -22,7 +22,8 @@ data class ReadingProgress(
     val thumbnailUrl: String? = null,
     val chapterUrl: String = "",
     val scrollOffset: Int = 0,
-    val totalPages: Int = 0
+    val totalPages: Int = 0,
+    val hidden: Boolean = false
 )
 
 /**
@@ -38,10 +39,12 @@ object ProgressStore {
     @Volatile private var memCache: Map<String, ReadingProgress>? = null
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
 
+    private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
+
     fun preloadAsync(context: Context) {
         if (memCache != null) return
         val appCtx = context.applicationContext
-        ioExecutor.execute { runCatching { loadAll(appCtx) } }
+        ioExecutor.execute { runCatching { loadAllRaw(appCtx) } }
     }
 
     const val MODE_VERTICAL = "vertical"
@@ -76,13 +79,19 @@ object ProgressStore {
     private fun localFile(context: Context): File = File(context.filesDir, LOCAL_FILE)
 
     @Synchronized
-    fun loadAll(context: Context): Map<String, ReadingProgress> {
+    fun loadAllRaw(context: Context): Map<String, ReadingProgress> {
         memCache?.let { return it }
         val merged = mutableMapOf<String, ReadingProgress>()
         mergeInto(merged, readFromFile(localFile(context)))
         val snapshot = merged.toMap()
         memCache = snapshot
         return snapshot
+    }
+
+    @Synchronized
+    fun loadAll(context: Context): Map<String, ReadingProgress> {
+        val isHw = ProfileManager.isHomeworkMode
+        return loadAllRaw(context).values.filter { it.hidden == isHw }.associateBy { it.id }
     }
 
     fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
@@ -107,9 +116,16 @@ object ProgressStore {
     }
 
     @Synchronized
-    fun save(context: Context, entry: ReadingProgress) {
-        val current = loadAll(context).toMutableMap()
-        val existing = current[entry.id]
+    fun save(context: Context, entry: ReadingProgress, hiddenOverride: Boolean? = null) {
+        val isHw = hiddenOverride ?: ProfileManager.isHomeworkMode
+        saveRaw(context, entry.copy(hidden = isHw))
+    }
+
+    @Synchronized
+    fun saveRaw(context: Context, entry: ReadingProgress) {
+        val current = loadAllRaw(context).toMutableMap()
+        val key = rawKey(entry.id, entry.hidden)
+        val existing = current[key]
         val mergedEntry = if (existing != null) {
             entry.copy(
                 localUri = entry.localUri ?: existing.localUri,
@@ -120,22 +136,48 @@ object ProgressStore {
                 chapterUrl = entry.chapterUrl.ifBlank { existing.chapterUrl },
                 totalPages = if (entry.totalPages > 0) entry.totalPages
                 else if (normalizeId(entry.chapter) == normalizeId(existing.chapter)) existing.totalPages
-                else 0
+                else 0,
+                hidden = entry.hidden
             )
         } else {
             entry
         }
-        current[entry.id] = mergedEntry
+        current[key] = mergedEntry
 
         writeAll(context, current)
     }
 
     @Synchronized
     fun remove(context: Context, id: String) {
-        val current = loadAll(context).toMutableMap()
-        if (current.remove(id) != null) {
+        val current = loadAllRaw(context).toMutableMap()
+        if (current.remove(rawKey(id, ProfileManager.isHomeworkMode)) != null) {
             writeAll(context, current)
         }
+    }
+
+    @Synchronized
+    fun removeAll(context: Context, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val isHw = ProfileManager.isHomeworkMode
+        val current = loadAllRaw(context).toMutableMap()
+        var changed = false
+        for (id in ids) {
+            if (current.remove(rawKey(id, isHw)) != null) changed = true
+        }
+        if (changed) {
+            writeAll(context, current)
+        }
+    }
+
+    @Synchronized
+    fun restoreAll(context: Context, entries: Collection<ReadingProgress>) {
+        if (entries.isEmpty()) return
+        val isHw = ProfileManager.isHomeworkMode
+        val current = loadAllRaw(context).toMutableMap()
+        for (entry in entries) {
+            current[rawKey(entry.id, isHw)] = entry.copy(hidden = isHw)
+        }
+        writeAll(context, current)
     }
 
     private fun writeAll(context: Context, current: Map<String, ReadingProgress>) {
@@ -215,11 +257,13 @@ object ProgressStore {
         val result = mutableMapOf<String, ReadingProgress>()
         val keys = itemsObj.keys()
         while (keys.hasNext()) {
-            val id = keys.next()
-            val obj = itemsObj.optJSONObject(id) ?: continue
-            result[id] = ReadingProgress(
-                id = id,
-                title = obj.optString("title", id),
+            val rawId = keys.next()
+            val obj = itemsObj.optJSONObject(rawId) ?: continue
+            val hidden = obj.optBoolean("hidden", false) || rawId.startsWith("hw:")
+            val cleanId = rawId.removePrefix("hw:")
+            result[rawKey(cleanId, hidden)] = ReadingProgress(
+                id = cleanId,
+                title = obj.optString("title", cleanId),
                 chapter = obj.optString("chapter", "1"),
                 page = obj.optInt("page", 0).coerceAtLeast(0),
                 mode = obj.optString("mode", MODE_VERTICAL),
@@ -231,7 +275,8 @@ object ProgressStore {
                 thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
                 chapterUrl = obj.optString("chapterUrl", ""),
                 scrollOffset = obj.optInt("scrollOffset", 0),
-                totalPages = obj.optInt("totalPages", 0).coerceAtLeast(0)
+                totalPages = obj.optInt("totalPages", 0).coerceAtLeast(0),
+                hidden = hidden
             )
         }
         return result
@@ -239,7 +284,7 @@ object ProgressStore {
 
     private fun serialize(items: Map<String, ReadingProgress>): String {
         val itemsObj = JSONObject()
-        for ((id, item) in items.toSortedMap()) {
+        for ((key, item) in items.toSortedMap()) {
             val obj = JSONObject()
                 .put("title", item.title)
                 .put("chapter", item.chapter)
@@ -254,7 +299,8 @@ object ProgressStore {
             if (item.chapterUrl.isNotBlank()) obj.put("chapterUrl", item.chapterUrl)
             if (item.scrollOffset != 0) obj.put("scrollOffset", item.scrollOffset)
             if (item.totalPages > 0) obj.put("totalPages", item.totalPages)
-            itemsObj.put(id, obj)
+            if (item.hidden) obj.put("hidden", true)
+            itemsObj.put(key, obj)
         }
         val root = JSONObject()
             .put("version", FORMAT_VERSION)

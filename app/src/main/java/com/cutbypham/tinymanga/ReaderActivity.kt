@@ -155,6 +155,7 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var readerErrorBox: LinearLayout
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
+    private lateinit var btnReaderWebView: Button
 
     private var nightDimPercent: Int = 0
     private var lastNonZeroDim: Int = 35
@@ -192,6 +193,7 @@ class ReaderActivity : AppCompatActivity() {
     private val chapterErrors = mutableMapOf<Int, String>()
     private var pendingPrependChapter: LoadedChapter? = null
     private val markedReadUrls = mutableSetOf<String>()
+    private val pendingAutoDelete = LinkedHashSet<Pair<String, Boolean>>()
     private val streamGeneration = AtomicInteger(0)
     private val inFlightDecodes = ConcurrentHashMap<String, CompletableFuture<DecodedPage?>>()
     private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
@@ -204,6 +206,9 @@ class ReaderActivity : AppCompatActivity() {
     private var currentMode: String = ProgressStore.MODE_VERTICAL
     private var activeChapterIdx: Int = -1
     private var activePageIndex: Int = 0
+    @Volatile private var volatileActiveChapterIdx: Int = -1
+    @Volatile private var volatileActivePageIndex: Int = 0
+    private var openedInHomeworkMode: Boolean = false
     private var currentScrollOffset: Int = 0
     private var pendingRestoreOffset: Boolean = false
     private var initialRestoreAdapterPos: Int = RecyclerView.NO_POSITION
@@ -239,6 +244,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedInHomeworkMode = ProfileManager.isHomeworkMode
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -247,6 +253,11 @@ class ReaderActivity : AppCompatActivity() {
             }
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         setContentView(R.layout.activity_reader)
 
         readerViewport = findViewById(R.id.readerViewport)
@@ -300,6 +311,8 @@ class ReaderActivity : AppCompatActivity() {
         readerErrorBox = findViewById(R.id.readerErrorBox)
         tvReaderMessage = findViewById(R.id.tvReaderMessage)
         btnReaderRetry = findViewById(R.id.btnReaderRetry)
+        btnReaderWebView = findViewById(R.id.btnReaderWebView)
+        btnReaderWebView.setOnClickListener { openCurrentChapterInWebView() }
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         nightDimPercent = prefs.getInt(KEY_NIGHT_DIM, 0).coerceIn(0, 70)
@@ -362,32 +375,7 @@ class ReaderActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.hudTopBar).setOnClickListener { backToDetail() }
         btnModeVertical.setOnClickListener { setReadingMode(ProgressStore.MODE_VERTICAL) }
         btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
-        findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener {
-            val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
-            val chapterRef = currentChapterUrl
-            val memoObj = lastOpenChapterMemo?.takeIf { it.isNotBlank() }?.let { raw ->
-                runCatching {
-                    kotlinx.serialization.json.Json.parseToJsonElement(raw)
-                        as? kotlinx.serialization.json.JsonObject
-                }.getOrNull()
-            }
-            val targetUrl = when {
-                chapterRef.startsWith("http") -> chapterRef
-                httpSrc != null && chapterRef.isNotBlank() -> runCatching {
-                    httpSrc.getChapterUrl(
-                        eu.kanade.tachiyomi.source.model.SChapter.create().apply {
-                            url = chapterRef
-                            name = chapterName
-                            if (memoObj != null) memo = memoObj
-                        }
-                    )
-                }.getOrNull()?.takeIf { it.startsWith("http") }
-                else -> null
-            } ?: httpSrc?.baseUrl?.takeIf { it.isNotBlank() }
-            startActivity(Intent(this, WebViewActivity::class.java).apply {
-                if (!targetUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, targetUrl)
-            })
-        }
+        findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener { openCurrentChapterInWebView() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
@@ -426,6 +414,14 @@ class ReaderActivity : AppCompatActivity() {
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     val child = rvPages.findChildViewUnder(e.x, e.y)
+                    if (child is ZoomableImageView && child.loadFailed) {
+                        val pos = rvPages.getChildAdapterPosition(child)
+                        val item = streamItems.getOrNull(pos) as? ReaderItem.PageItem
+                        if (item != null && pos != RecyclerView.NO_POSITION) {
+                            retryFailedPage(item, pos)
+                            return true
+                        }
+                    }
                     val retryBtn = child?.findViewById<View>(R.id.btnTransitionRetry)
                     if (retryBtn != null && retryBtn.visibility == View.VISIBLE) {
                         val hitRect = Rect()
@@ -494,6 +490,19 @@ class ReaderActivity : AppCompatActivity() {
                     return
                 }
 
+                if (hasMultiChapters) {
+                    if (lm.findFirstVisibleItemPosition() <= 2 &&
+                        (streamItems.firstOrNull() as? ReaderItem.TransitionItem)?.state == TransitionState.LOADING_PREV
+                    ) {
+                        ensureAdjacentChaptersLoaded()
+                    }
+                    if (lm.findLastVisibleItemPosition() >= streamItems.lastIndex - 2 &&
+                        (streamItems.lastOrNull() as? ReaderItem.TransitionItem)?.state == TransitionState.LOADING_NEXT
+                    ) {
+                        ensureAdjacentChaptersLoaded()
+                    }
+                }
+
                 val activeItem = findFocalPageItem(recyclerView, lm) ?: return
                 val ch = activeItem.chapter
                 val pageIdx = activeItem.pageIndex
@@ -508,6 +517,8 @@ class ReaderActivity : AppCompatActivity() {
                     }
                     activeChapterIdx = ch.chapterIdx
                     activePageIndex = pageIdx
+                    volatileActiveChapterIdx = activeChapterIdx
+                    volatileActivePageIndex = activePageIndex
                     chapterName = ch.chapterName
                     currentChapterUrl = ch.chapterUrl
                     lastOpenChapterMemo = ch.chapterMemo
@@ -520,6 +531,7 @@ class ReaderActivity : AppCompatActivity() {
                     ensureAdjacentChaptersLoaded()
                 } else if (pageIdx != activePageIndex) {
                     activePageIndex = pageIdx
+                    volatileActivePageIndex = activePageIndex
                     updateHud()
                     streamAdapter?.prefetchAroundActive()
                 }
@@ -584,6 +596,7 @@ class ReaderActivity : AppCompatActivity() {
         showMessage("Opening $chapterLabel...", allowRetry = false)
         val gen = streamGeneration.incrementAndGet()
         clearStreamSources()
+        flushAllPendingAutoDeletes(excludeChapterName = chapterLabel)
         loadingChapterIndices.clear()
         chapterErrors.clear()
         inFlightDecodes.clear()
@@ -619,7 +632,8 @@ class ReaderActivity : AppCompatActivity() {
                     showMessage(
                         if (err != null) "Failed: ${err.javaClass.simpleName}: ${err.message.orEmpty()}"
                         else "No readable images found.",
-                        allowRetry = true
+                        allowRetry = true,
+                        allowWebView = isOnline
                     )
                     return@runOnUiThread
                 }
@@ -627,6 +641,7 @@ class ReaderActivity : AppCompatActivity() {
                 seriesTitle = mangaTitle.ifBlank { loaded.source.title }
                 seriesId = ProgressStore.normalizeId(seriesTitle)
                 activeChapterIdx = loaded.chapterIdx
+                volatileActiveChapterIdx = activeChapterIdx
                 chapterName = loaded.chapterName
                 currentChapterUrl = loaded.chapterUrl
                 lastOpenChapterMemo = loaded.chapterMemo
@@ -650,13 +665,27 @@ class ReaderActivity : AppCompatActivity() {
                     intent.removeExtra(EXTRA_INITIAL_PAGE)
                     v
                 } else null
+                val isFinishedRead = sameChapter && saved!!.page >= loaded.source.pageCount - 1 &&
+                    loaded.source.pageCount > 1 && run {
+                        val libEntry = LibraryStore.loadAll(this)[seriesId]
+                        if (libEntry == null) false
+                        else {
+                            val tmp = eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                                url = currentChapterUrl
+                                name = chapterName
+                            }
+                            SourceChapterFetcher.isChapterRead(tmp, libEntry.readChapterUrls, libEntry.readChapterKeys)
+                        }
+                    }
                 activePageIndex = when {
                     initialExtra != null -> initialExtra
+                    isFinishedRead -> 0
                     sameChapter -> saved!!.page
                     else -> 0
                 }.coerceIn(0, (loaded.source.pageCount - 1).coerceAtLeast(0))
+                volatileActivePageIndex = activePageIndex
 
-                if (initialExtra == null && sameChapter && saved!!.scrollOffset != 0) {
+                if (initialExtra == null && sameChapter && !isFinishedRead && saved!!.scrollOffset != 0) {
                     currentScrollOffset = saved.scrollOffset
                     pendingRestoreOffset = true
                 } else {
@@ -912,27 +941,6 @@ class ReaderActivity : AppCompatActivity() {
                 )
             }
             val loaded = loadedRes.getOrNull()
-            if (loaded != null && loaded.source.pageCount > 0 && streamGeneration.get() == gen) {
-                // Warm boundary page bytes on disk + exact heights in dimCache (0 MB bitmap RAM until nearby)
-                val count = loaded.source.pageCount
-                val boundaryIndices = if (isPrev) {
-                    listOf(count - 1, count - 2).filter { it in 0 until count }
-                } else {
-                    listOf(0, 1).filter { it in 0 until count }
-                }
-                for (p in boundaryIndices) {
-                    if (streamGeneration.get() != gen) break
-                    val online = loaded.source as? OnlineComicSource
-                    if (online != null) {
-                        online.prefetchAndMeasure(p, loaded.chapterKey)
-                    } else if (!ReaderMemoryCache.hasDimensions(loaded.chapterKey, p)) {
-                        PageDecoder.readBounds(loaded.source, p)?.let { (w, h) ->
-                            ReaderMemoryCache.putDimensions(loaded.chapterKey, p, w, h)
-                        }
-                    }
-                }
-            }
-
             runOnUiThread {
                 loadingChapterIndices.remove(targetIdx)
                 if (streamGeneration.get() != gen) {
@@ -971,6 +979,28 @@ class ReaderActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     commitAppendChapter(loaded)
+                }
+            }
+            if (loaded != null && loaded.source.pageCount > 0 && streamGeneration.get() == gen) {
+                // Warm boundary page bytes on disk + exact heights in dimCache (0 MB bitmap RAM until nearby)
+                prefetchExecutor.execute {
+                    val count = loaded.source.pageCount
+                    val boundaryIndices = if (isPrev) {
+                        listOf(count - 1, count - 2).filter { it in 0 until count }
+                    } else {
+                        listOf(0, 1).filter { it in 0 until count }
+                    }
+                    for (p in boundaryIndices) {
+                        if (streamGeneration.get() != gen) break
+                        val online = loaded.source as? OnlineComicSource
+                        if (online != null) {
+                            online.prefetchAndMeasure(p, loaded.chapterKey)
+                        } else if (!ReaderMemoryCache.hasDimensions(loaded.chapterKey, p)) {
+                            PageDecoder.readBounds(loaded.source, p)?.let { (w, h) ->
+                                ReaderMemoryCache.putDimensions(loaded.chapterKey, p, w, h)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1095,6 +1125,7 @@ class ReaderActivity : AppCompatActivity() {
                     streamItems[0] = newFirst.copy(state = TransitionState.LOADING_PREV, errorMessage = null)
                 }
                 firstCh.source.close()
+                flushAutoDeleteChapter(firstCh)
                 adapter.notifyItemRangeRemoved(0, removeCount)
                 adapter.notifyItemChanged(0)
                 lm.scrollToPositionWithOffset((anchorPos - removeCount).coerceAtLeast(0), anchorTop)
@@ -1120,6 +1151,7 @@ class ReaderActivity : AppCompatActivity() {
                     streamItems[streamItems.lastIndex] = newLast.copy(state = TransitionState.LOADING_NEXT, errorMessage = null)
                 }
                 lastCh.source.close()
+                flushAutoDeleteChapter(lastCh)
                 adapter.notifyItemRangeRemoved(startIdx, removeCount)
                 adapter.notifyItemChanged(streamItems.lastIndex)
                 Log.i("TinyMangaPerf", "Trimmed distant bottom chapter: ${lastCh.chapterName}")
@@ -1142,13 +1174,17 @@ class ReaderActivity : AppCompatActivity() {
             val ch = loadedChapters.first { it.chapterIdx == targetIdx }
             activeChapterIdx = ch.chapterIdx
             activePageIndex = 0
+            volatileActiveChapterIdx = activeChapterIdx
+            volatileActivePageIndex = 0
             chapterName = ch.chapterName
             currentChapterUrl = ch.chapterUrl
             lastOpenChapterMemo = ch.chapterMemo
             tvReaderChapter.text = ch.chapterName
             updateChapterButtons()
             updateHud()
+            showChapterNotice(ch.chapterName)
             (rvPages.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(existingPos, 0)
+            persistProgress()
             ensureAdjacentChaptersLoaded()
             return
         }
@@ -1216,6 +1252,24 @@ class ReaderActivity : AppCompatActivity() {
         loadedChapters.clear()
         pendingPrependChapter?.source?.close()
         pendingPrependChapter = null
+    }
+
+    private fun flushAutoDeleteChapter(ch: LoadedChapter) {
+        val match = pendingAutoDelete.firstOrNull { it.first == ch.chapterName } ?: return
+        pendingAutoDelete.remove(match)
+        ChapterDownloader.deleteAsync(applicationContext, seriesTitle, match.first, knownOffline = match.second)
+    }
+
+    private fun flushAllPendingAutoDeletes(excludeChapterName: String? = null) {
+        if (pendingAutoDelete.isEmpty() || seriesTitle.isBlank()) return
+        val targets = pendingAutoDelete.filter { excludeChapterName == null || it.first != excludeChapterName }
+        if (targets.isEmpty()) return
+        pendingAutoDelete.removeAll(targets.toSet())
+        val appCtx = applicationContext
+        val title = seriesTitle
+        for ((chName, isOff) in targets) {
+            ChapterDownloader.deleteAsync(appCtx, title, chName, knownOffline = isOff)
+        }
     }
 
     private fun backToDetail() {
@@ -1364,8 +1418,12 @@ class ReaderActivity : AppCompatActivity() {
             seriesId = seriesId,
             chapterUrl = ch.chapterUrl,
             read = true,
-            chapterName = ch.chapterName
+            chapterName = ch.chapterName,
+            hiddenOverride = openedInHomeworkMode
         )
+        if (seriesTitle.isNotBlank() && ChapterDownloader.isAutoDeleteAfterRead(this)) {
+            pendingAutoDelete.add(ch.chapterName to ch.isOffline)
+        }
         Log.i("TinyMangaPerf", "Marked chapter read: ${ch.chapterName}")
     }
 
@@ -1396,6 +1454,7 @@ class ReaderActivity : AppCompatActivity() {
         chapterLoadExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
         clearStreamSources()
+        flushAllPendingAutoDeletes()
     }
 
     private fun applyLayoutMode(scrollToPos: Int = RecyclerView.NO_POSITION, offset: Int = 0) {
@@ -1498,6 +1557,7 @@ class ReaderActivity : AppCompatActivity() {
             hudOverlay.visibility = View.VISIBLE
             hudOverlay.animate().alpha(1f).setDuration(140L).start()
         } else {
+            applyImmersiveMode(hideBars = true)
             hudOverlay.animate().alpha(0f).setDuration(140L).withEndAction {
                 hudOverlay.visibility = View.GONE
                 hudOverlay.alpha = 1f
@@ -1507,8 +1567,58 @@ class ReaderActivity : AppCompatActivity() {
         updateHud()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveMode(hideBars = hudOverlay.visibility != View.VISIBLE)
+        }
+    }
+
+    private fun openCurrentChapterInWebView() {
+        val httpSrc = ExtensionHost.getHttpSource(onlineSourceId, this, onlineSourceName)
+        val chapterRef = currentChapterUrl
+        val memoObj = lastOpenChapterMemo?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(raw)
+                    as? kotlinx.serialization.json.JsonObject
+            }.getOrNull()
+        }
+        val targetUrl = when {
+            chapterRef.startsWith("http") -> chapterRef
+            httpSrc != null && chapterRef.isNotBlank() -> runCatching {
+                httpSrc.getChapterUrl(
+                    eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                        url = chapterRef
+                        name = chapterName
+                        if (memoObj != null) memo = memoObj
+                    }
+                )
+            }.getOrNull()?.takeIf { it.startsWith("http") }
+            else -> null
+        } ?: httpSrc?.baseUrl?.takeIf { it.isNotBlank() }
+        startActivity(Intent(this, WebViewActivity::class.java).apply {
+            if (!targetUrl.isNullOrBlank()) putExtra(WebViewActivity.EXTRA_URL, targetUrl)
+        })
+    }
+
+    private fun retryFailedPage(item: ReaderItem.PageItem, adapterPos: Int) {
+        val targetWidth = resources.displayMetrics.widthPixels
+        val key = ReaderMemoryCache.pageKey(item.chapter.chapterKey, item.pageIndex, targetWidth)
+        inFlightDecodes.remove(key)
+        prefetchExecutor.execute {
+            (item.chapter.source as? OnlineComicSource)?.prepareRetry(item.pageIndex)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    streamAdapter?.notifyItemChanged(adapterPos)
+                }
+            }
+        }
+    }
+
     private fun applyImmersiveMode(hideBars: Boolean) {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (hideBars) {
@@ -1618,14 +1728,17 @@ class ReaderActivity : AppCompatActivity() {
                 thumbnailUrl = mangaThumb,
                 chapterUrl = activeCh.chapterUrl,
                 scrollOffset = scrollOffset,
-                totalPages = activeCh.source.pageCount
-            )
+                totalPages = activeCh.source.pageCount,
+                hidden = openedInHomeworkMode
+            ),
+            hiddenOverride = openedInHomeworkMode
         )
     }
 
-    private fun showMessage(text: String, allowRetry: Boolean) {
+    private fun showMessage(text: String, allowRetry: Boolean, allowWebView: Boolean = false) {
         tvReaderMessage.text = text
         btnReaderRetry.visibility = if (allowRetry) View.VISIBLE else View.GONE
+        btnReaderWebView.visibility = if (allowWebView) View.VISIBLE else View.GONE
         readerErrorBox.visibility = View.VISIBLE
     }
 
@@ -1651,6 +1764,12 @@ class ReaderActivity : AppCompatActivity() {
             var decoded: DecodedPage? = null
             try {
                 if (streamGeneration.get() == generation) {
+                    if (prefetch) {
+                        val chDist = abs(ch.chapterIdx - volatileActiveChapterIdx)
+                        val tooFar = (ch.chapterIdx != volatileActiveChapterIdx && chDist > 1) ||
+                            (ch.chapterIdx == volatileActiveChapterIdx && abs(pageIdx - volatileActivePageIndex) > 5)
+                        if (tooFar) return@PrioritizedDecodeRunnable
+                    }
                     decoded = PageDecoder.decode(ch.source, pageIdx, targetWidth)
                     if (decoded != null && streamGeneration.get() == generation) {
                         ReaderMemoryCache.putPage(ch.chapterKey, pageIdx, targetWidth, decoded)
@@ -1833,7 +1952,7 @@ class ReaderActivity : AppCompatActivity() {
                     "ReaderFirstPage: ${SystemClock.elapsedRealtime() - openStartMs}ms (tiled=${tileItems.size}, hits=${ReaderMemoryCache.hits.get()}, misses=${ReaderMemoryCache.misses.get()})"
                 )
             }
-            schedulePrefetch(ch.chapterIdx, pageIdx)
+            schedulePrefetchIfActive(ch.chapterIdx, pageIdx)
         }
 
         private fun bindPage(holder: PageVH, item: ReaderItem.PageItem, @Suppress("UNUSED_PARAMETER") adapterPos: Int) {
@@ -1874,7 +1993,7 @@ class ReaderActivity : AppCompatActivity() {
                             "ReaderFirstPage: ${SystemClock.elapsedRealtime() - openStartMs}ms (ramHit=true, tile=${item.tileIndex})"
                         )
                     }
-                    schedulePrefetch(ch.chapterIdx, pageIdx)
+                    schedulePrefetchIfActive(ch.chapterIdx, pageIdx)
                     return
                 }
                 if (isVertical && item.tileIndex == -1 && cached.tiles.size > 1) {
@@ -1893,22 +2012,27 @@ class ReaderActivity : AppCompatActivity() {
                         "ReaderFirstPage: ${SystemClock.elapsedRealtime() - openStartMs}ms (ramHit=true, pageListCached=${(ch.source as? OnlineComicSource)?.pageListFromCache})"
                     )
                 }
-                schedulePrefetch(ch.chapterIdx, pageIdx)
+                schedulePrefetchIfActive(ch.chapterIdx, pageIdx)
                 return
             }
 
+            holder.imageView.setLoadFailed(false)
             if (isVertical && item.tileIndex >= 0) {
                 holder.imageView.setSingleTile(null, item.tileSrcWidth, item.tileSrcHeight, true)
             } else {
                 holder.imageView.setPage(null, isVertical)
             }
-            getOrDecodeAsync(ch, pageIdx, prefetch = false).whenComplete { decoded, _ ->
+            val isActivePage = ch.chapterIdx == activeChapterIdx && pageIdx == activePageIndex
+            getOrDecodeAsync(ch, pageIdx, prefetch = !isActivePage).whenComplete { decoded, _ ->
                 if (streamGeneration.get() != generation) return@whenComplete
                 holder.imageView.post {
                     if (holder.imageView.tag != item.stableId ||
-                        streamGeneration.get() != generation ||
-                        decoded == null || !decoded.isValid
+                        streamGeneration.get() != generation
                     ) {
+                        return@post
+                    }
+                    if (decoded == null || !decoded.isValid) {
+                        holder.imageView.setLoadFailed(true)
                         return@post
                     }
                     if (isVertical && item.tileIndex >= 0) {
@@ -1918,7 +2042,7 @@ class ReaderActivity : AppCompatActivity() {
                             item.tileSrcHeight,
                             true
                         )
-                        schedulePrefetch(ch.chapterIdx, pageIdx)
+                        schedulePrefetchIfActive(ch.chapterIdx, pageIdx)
                         return@post
                     }
                     if (isVertical && item.tileIndex == -1 && decoded.tiles.size > 1) {
@@ -1956,13 +2080,30 @@ class ReaderActivity : AppCompatActivity() {
                             "ReaderFirstPage: ${SystemClock.elapsedRealtime() - openStartMs}ms (ramHit=false, hits=${ReaderMemoryCache.hits.get()}, misses=${ReaderMemoryCache.misses.get()})"
                         )
                     }
-                    schedulePrefetch(ch.chapterIdx, pageIdx)
+                    schedulePrefetchIfActive(ch.chapterIdx, pageIdx)
                 }
+            }
+        }
+
+        private fun schedulePrefetchIfActive(chapterIdx: Int, pageIdx: Int) {
+            if (chapterIdx == activeChapterIdx && pageIdx == activePageIndex) {
+                schedulePrefetch(chapterIdx, pageIdx)
             }
         }
 
         fun prefetchAroundActive() {
             schedulePrefetch(activeChapterIdx, activePageIndex)
+        }
+
+        private fun findPrefetchTarget(fromChapterIdx: Int, fromPageIdx: Int, pageDelta: Int): Pair<LoadedChapter, Int>? {
+            val chPos = loadedChapters.indexOfFirst { it.chapterIdx == fromChapterIdx }
+            if (chPos < 0) return null
+            val ch = loadedChapters[chPos]
+            val target = fromPageIdx + pageDelta
+            if (target in 0 until ch.source.pageCount) return ch to target
+            // Never prefetch backward into a previously loaded chapter (its boundary pages are already warmed).
+            if (pageDelta <= 0) return null
+            return findRelativePage(fromChapterIdx, fromPageIdx, pageDelta)
         }
 
         private fun findRelativePage(fromChapterIdx: Int, fromPageIdx: Int, pageDelta: Int): Pair<LoadedChapter, Int>? {
@@ -2005,13 +2146,13 @@ class ReaderActivity : AppCompatActivity() {
             }
 
             for (offset in decodeOffsets) {
-                val (ch, pIdx) = findRelativePage(fromChapterIdx, fromPageIdx, offset) ?: continue
+                val (ch, pIdx) = findPrefetchTarget(fromChapterIdx, fromPageIdx, offset) ?: continue
                 if (ReaderMemoryCache.getPage(ch.chapterKey, pIdx, targetWidth) == null) {
                     getOrDecodeAsync(ch, pIdx, prefetch = true)
                 }
             }
             for (offset in netOffsets) {
-                val (ch, pIdx) = findRelativePage(fromChapterIdx, fromPageIdx, offset) ?: continue
+                val (ch, pIdx) = findPrefetchTarget(fromChapterIdx, fromPageIdx, offset) ?: continue
                 val online = ch.source as? OnlineComicSource ?: continue
                 val pfKey = ReaderMemoryCache.dimKey(ch.chapterKey, pIdx)
                 if (!inFlightPrefetches.add(pfKey)) continue

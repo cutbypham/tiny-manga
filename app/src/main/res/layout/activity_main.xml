@@ -15,9 +15,8 @@
 
         <TextView
             android:id="@+id/tvHeaderTitle"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:letterSpacing="0.18"
@@ -29,6 +28,28 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvHomeworkBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.1"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:text="HOMEWORK"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
             android:id="@+id/tvHeaderMeta"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -37,6 +58,19 @@
             android:maxLines="1"
             android:textColor="#FF71717A"
             android:textSize="10.5sp" />
+
+        <ImageButton
+            android:id="@+id/btnHeaderClearHistory"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_icon_btn"
+            android:contentDescription="Clear all history"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_trash"
+            android:tint="#FFA1A1AA"
+            android:visibility="gone" />
     </LinearLayout>
 
     <View
@@ -138,18 +172,6 @@
             android:paddingHorizontal="3dp">
 
             <ImageButton
-                android:id="@+id/btnDockMore"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="More options"
-                android:padding="10dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_more_vert"
-                android:tint="#FFFAFAFA"
-                android:visibility="gone" />
-
-            <ImageButton
                 android:id="@+id/btnDockSearch"
                 android:layout_width="46dp"
                 android:layout_height="46dp"
@@ -159,6 +181,51 @@
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_search"
                 android:tint="#FFFAFAFA" />
+        </LinearLayout>
+
+        <!-- Floating 3s Undo bar for deleted history -->
+        <LinearLayout
+            android:id="@+id/undoHistoryBar"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="74dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_thumb_dock"
+            android:elevation="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvUndoHistoryMsg"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:text="CLEARED HISTORY"
+                android:textAllCaps="true"
+                android:textColor="#FFA1A1AA"
+                android:textSize="10.5sp" />
+
+            <Button
+                android:id="@+id/btnUndoHistory"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_icon_btn"
+                android:fontFamily="monospace"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="UNDO"
+                android:textAllCaps="true"
+                android:textColor="#FFFAFAFA"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
 
@@ -307,7 +374,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="More"
+            android:contentDescription="Settings"
             android:gravity="center"
             android:orientation="vertical">
 
@@ -315,7 +382,7 @@
                 android:id="@+id/ivTabMore"
                 android:layout_width="21dp"
                 android:layout_height="21dp"
-                android:src="@drawable/ic_more_horiz"
+                android:src="@drawable/ic_settings"
                 android:tint="#FF52525B" />
         </LinearLayout>
     </LinearLayout>

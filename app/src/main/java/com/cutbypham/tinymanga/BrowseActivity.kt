@@ -181,7 +181,6 @@ class BrowseActivity : AppCompatActivity() {
         }
         updateBrowseChips()
 
-        findViewById<ImageButton>(R.id.btnBrowseBack).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.btnBrowseMenu).setOnClickListener {
             val actions = mutableListOf<SheetAction>()
             if (source is eu.kanade.tachiyomi.source.ConfigurableSource) {

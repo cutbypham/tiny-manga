@@ -2,6 +2,10 @@ package com.cutbypham.tinymanga
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -15,8 +19,18 @@ class TinyMangaApp : Application() {
     companion object {
         @Volatile var appCreateStartMs: Long = 0L
         private val busyActivityCount = AtomicInteger(0)
+        private val startedActivityCount = AtomicInteger(0)
 
         fun isReaderOrBrowseActive(): Boolean = busyActivityCount.get() > 0
+        fun isAppInForeground(): Boolean = startedActivityCount.get() > 0
+    }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                ProfileManager.lockToMain(force = true)
+            }
+        }
     }
 
     override fun onCreate() {
@@ -24,11 +38,16 @@ class TinyMangaApp : Application() {
         appCreateStartMs = t0
         super.onCreate()
         InjektScope.registerSingleton(Application::class.java, this)
-        InjektScope.registerSingleton(NetworkHelper::class.java, NetworkHelper(this))
+        NetworkHelper.init(this)
+        InjektScope.registerSingleton(NetworkHelper::class.java, NetworkHelper.default)
         InjektScope.registerSingleton(Json::class.java, jsonInstance)
         ReaderMemoryCache.init(this)
+        runCatching {
+            registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
+                ProfileManager.applyWindowSecurity(activity)
                 if (activity is ReaderActivity || activity is BrowseActivity) {
                     busyActivityCount.incrementAndGet()
                 }
@@ -39,11 +58,27 @@ class TinyMangaApp : Application() {
                     if (v < 0) busyActivityCount.set(0)
                 }
             }
-            override fun onActivityCreated(a: Activity, s: Bundle?) {}
-            override fun onActivityStarted(a: Activity) {}
-            override fun onActivityStopped(a: Activity) {}
+            override fun onActivityCreated(a: Activity, s: Bundle?) {
+                ProfileManager.registerActivity(a)
+                ProfileManager.applyWindowSecurity(a)
+            }
+            override fun onActivityStarted(a: Activity) {
+                startedActivityCount.incrementAndGet()
+                ProfileManager.applyWindowSecurity(a)
+            }
+            override fun onActivityStopped(a: Activity) {
+                val remaining = startedActivityCount.decrementAndGet()
+                if (remaining <= 0) {
+                    startedActivityCount.set(0)
+                    if (!a.isChangingConfigurations) {
+                        ProfileManager.lockToMain(force = false)
+                    }
+                }
+            }
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) {}
-            override fun onActivityDestroyed(a: Activity) {}
+            override fun onActivityDestroyed(a: Activity) {
+                ProfileManager.unregisterActivity(a)
+            }
         })
         LibraryStore.preloadAsync(this)
         ProgressStore.preloadAsync(this)
@@ -52,6 +87,7 @@ class TinyMangaApp : Application() {
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
             runCatching { LibraryUpdateJobService.schedule(this) }
             runCatching { AutoBackupJobService.schedule(this) }
+            runCatching { ImageCache.cleanupTempApks(this) }
         }.apply {
             isDaemon = true
             name = "tiny-manga-job-sched"

@@ -20,7 +20,8 @@ data class LibraryEntry(
     val readChapterUrls: Set<String> = emptySet(),
     val readChapterKeys: Set<String> = emptySet(),
     val lastCheckedAt: String = "",
-    val updatedAt: String = ""
+    val updatedAt: String = "",
+    val hidden: Boolean = false
 )
 
 /**
@@ -35,10 +36,12 @@ object LibraryStore {
     @Volatile private var memCache: Map<String, LibraryEntry>? = null
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
 
+    private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
+
     fun preloadAsync(context: Context) {
         if (memCache != null) return
         val appCtx = context.applicationContext
-        ioExecutor.execute { runCatching { loadAll(appCtx) } }
+        ioExecutor.execute { runCatching { loadAllRaw(appCtx) } }
     }
 
     fun getSyncUri(context: Context): Uri? {
@@ -57,13 +60,19 @@ object LibraryStore {
     private fun localFile(context: Context): File = File(context.filesDir, LOCAL_FILE)
 
     @Synchronized
-    fun loadAll(context: Context): Map<String, LibraryEntry> {
+    fun loadAllRaw(context: Context): Map<String, LibraryEntry> {
         memCache?.let { return it }
         val merged = mutableMapOf<String, LibraryEntry>()
         mergeInto(merged, readFromFile(localFile(context)))
         val snapshot = merged.toMap()
         memCache = snapshot
         return snapshot
+    }
+
+    @Synchronized
+    fun loadAll(context: Context): Map<String, LibraryEntry> {
+        val isHw = ProfileManager.isHomeworkMode
+        return loadAllRaw(context).values.filter { it.hidden == isHw }.associateBy { it.id }
     }
 
     fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
@@ -91,21 +100,32 @@ object LibraryStore {
 
     @Synchronized
     fun upsert(context: Context, entry: LibraryEntry) {
-        val map = loadAll(context).toMutableMap()
-        map[entry.id] = entry
+        val isHw = ProfileManager.isHomeworkMode
+        val map = loadAllRaw(context).toMutableMap()
+        map[rawKey(entry.id, isHw)] = entry.copy(hidden = isHw)
         writeAll(context, map)
     }
 
     @Synchronized
     fun remove(context: Context, id: String) {
-        val map = loadAll(context).toMutableMap()
-        map.remove(id)
+        val map = loadAllRaw(context).toMutableMap()
+        map.remove(rawKey(id, ProfileManager.isHomeworkMode))
         writeAll(context, map)
     }
 
     @Synchronized
     fun replaceAll(context: Context, map: Map<String, LibraryEntry>) {
-        writeAll(context, map)
+        val isHw = ProfileManager.isHomeworkMode
+        val next = loadAllRaw(context).filterValues { it.hidden != isHw }.toMutableMap()
+        for ((id, entry) in map) {
+            next[rawKey(id, isHw)] = entry.copy(id = id, hidden = isHw)
+        }
+        writeAll(context, next)
+    }
+
+    @Synchronized
+    fun replaceAllRaw(context: Context, rawMap: Map<String, LibraryEntry>) {
+        writeAll(context, rawMap)
     }
 
     fun markChapterRead(
@@ -116,7 +136,8 @@ object LibraryStore {
         chapterName: String? = null,
         chapterNumber: Float = -1f,
         exactKnownChapters: Int? = null,
-        exactUnreadCount: Int? = null
+        exactUnreadCount: Int? = null,
+        hiddenOverride: Boolean? = null
     ) {
         val chapters = listOf(chapterUrl to chapterName.orEmpty())
         val nums = if (chapterNumber >= 0f) listOf(chapterNumber) else emptyList()
@@ -127,7 +148,8 @@ object LibraryStore {
             read = read,
             chapterNumbers = nums,
             exactKnownChapters = exactKnownChapters,
-            exactUnreadCount = exactUnreadCount
+            exactUnreadCount = exactUnreadCount,
+            hiddenOverride = hiddenOverride
         )
     }
 
@@ -139,10 +161,13 @@ object LibraryStore {
         read: Boolean = true,
         chapterNumbers: List<Float> = emptyList(),
         exactKnownChapters: Int? = null,
-        exactUnreadCount: Int? = null
+        exactUnreadCount: Int? = null,
+        hiddenOverride: Boolean? = null
     ) {
-        val map = loadAll(context).toMutableMap()
-        val entry = map[seriesId] ?: return
+        val isHw = hiddenOverride ?: ProfileManager.isHomeworkMode
+        val map = loadAllRaw(context).toMutableMap()
+        val key = rawKey(seriesId, isHw)
+        val entry = map[key] ?: return
         val nextUrls = entry.readChapterUrls.toMutableSet()
         val nextKeys = entry.readChapterKeys.toMutableSet()
         var changed = false
@@ -158,13 +183,22 @@ object LibraryStore {
                 if (norm.isNotBlank() && (if (read) nextKeys.add(norm) else nextKeys.remove(norm))) changed = true
             }
         }
-        val nextKnown = exactKnownChapters ?: entry.knownChapters
+        val nextKnown = exactKnownChapters ?: run {
+            val cached = ChapterCache.load(context, entry.sourceId, entry.mangaUrl)
+            if (cached != null && cached.chapters.isNotEmpty()) cached.chapters.size else entry.knownChapters
+        }
         val nextUnread = exactUnreadCount ?: run {
-            val readEst = maxOf(nextUrls.size, nextKeys.size)
-            (nextKnown - readEst).coerceAtLeast(0)
+            val cached = ChapterCache.load(context, entry.sourceId, entry.mangaUrl)
+            if (cached != null && cached.chapters.isNotEmpty()) {
+                cached.chapters.count { !SourceChapterFetcher.isChapterRead(it, nextUrls, nextKeys) }
+            } else {
+                val canonCount = nextKeys.count { it.contains(':') }
+                val readEst = maxOf(nextUrls.size, canonCount)
+                (nextKnown - readEst).coerceAtLeast(0)
+            }
         }
         if (!changed && nextKnown == entry.knownChapters && nextUnread == entry.unreadCount) return
-        map[seriesId] = entry.copy(
+        map[key] = entry.copy(
             readChapterUrls = nextUrls,
             readChapterKeys = nextKeys,
             knownChapters = nextKnown,
@@ -183,8 +217,9 @@ object LibraryStore {
         extraReadKeys: Set<String> = emptySet(),
         thumbnailUrl: String? = null
     ) {
-        val map = loadAll(context).toMutableMap()
-        val entry = map[seriesId] ?: return
+        val map = loadAllRaw(context).toMutableMap()
+        val key = rawKey(seriesId, ProfileManager.isHomeworkMode)
+        val entry = map[key] ?: return
         val nextKeys = entry.readChapterKeys.toMutableSet()
         val keysChanged = nextKeys.addAll(extraReadKeys)
         val nextThumb = thumbnailUrl?.takeIf { it.isNotBlank() } ?: entry.thumbnailUrl
@@ -196,7 +231,7 @@ object LibraryStore {
         ) {
             return
         }
-        map[seriesId] = entry.copy(
+        map[key] = entry.copy(
             knownChapters = knownChapters,
             unreadCount = unreadCount,
             readChapterKeys = nextKeys,
@@ -205,6 +240,35 @@ object LibraryStore {
             updatedAt = ProgressStore.nowIso()
         )
         writeAll(context, map)
+    }
+
+    @Synchronized
+    fun applyLibraryUpdate(
+        context: Context,
+        seriesId: String,
+        chapters: List<eu.kanade.tachiyomi.source.model.SChapter>,
+        discoveredReadKeys: Set<String>,
+        thumbnailUrl: String? = null
+    ): Int {
+        val map = loadAllRaw(context).toMutableMap()
+        val key = rawKey(seriesId, ProfileManager.isHomeworkMode)
+        val live = map[key] ?: return 0
+        val mergedKeys = live.readChapterKeys + discoveredReadKeys
+        val unreadNow = chapters.count {
+            !SourceChapterFetcher.isChapterRead(it, live.readChapterUrls, mergedKeys)
+        }
+        val diff = (chapters.size - live.knownChapters).coerceAtLeast(0)
+        val now = ProgressStore.nowIso()
+        map[key] = live.copy(
+            knownChapters = chapters.size,
+            unreadCount = unreadNow,
+            readChapterKeys = mergedKeys,
+            thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() } ?: live.thumbnailUrl,
+            lastCheckedAt = now,
+            updatedAt = now
+        )
+        writeAll(context, map)
+        return diff
     }
 
     private fun writeAll(context: Context, map: Map<String, LibraryEntry>) {
@@ -284,7 +348,8 @@ object LibraryStore {
                     if (k.isNotBlank()) readKeys.add(k)
                 }
             }
-            result[id] = LibraryEntry(
+            val hidden = obj.optBoolean("hidden", false)
+            result[rawKey(id, hidden)] = LibraryEntry(
                 id = id,
                 title = obj.optString("title", id),
                 sourceId = obj.optLong("sourceId", -1L),
@@ -296,7 +361,8 @@ object LibraryStore {
                 readChapterUrls = readUrls,
                 readChapterKeys = readKeys,
                 lastCheckedAt = obj.optString("lastCheckedAt", ""),
-                updatedAt = obj.optString("updatedAt", "")
+                updatedAt = obj.optString("updatedAt", ""),
+                hidden = hidden
             )
         }
         return result
@@ -304,26 +370,26 @@ object LibraryStore {
 
     private fun serialize(items: Map<String, LibraryEntry>): String {
         val arr = JSONArray()
-        for (item in items.values.sortedBy { it.title.lowercase() }) {
+        for (item in items.values.sortedWith(compareBy<LibraryEntry> { it.hidden }.thenBy { it.title.lowercase() })) {
             val readArr = JSONArray()
             for (u in item.readChapterUrls.sorted()) readArr.put(u)
             val keyArr = JSONArray()
             for (k in item.readChapterKeys.sorted()) keyArr.put(k)
-            arr.put(
-                JSONObject()
-                    .put("id", item.id)
-                    .put("title", item.title)
-                    .put("sourceId", item.sourceId)
-                    .put("sourceName", item.sourceName)
-                    .put("mangaUrl", item.mangaUrl)
-                    .put("thumbnailUrl", item.thumbnailUrl ?: "")
-                    .put("knownChapters", item.knownChapters)
-                    .put("unreadCount", item.unreadCount)
-                    .put("readChapterUrls", readArr)
-                    .put("readChapterKeys", keyArr)
-                    .put("lastCheckedAt", item.lastCheckedAt)
-                    .put("updatedAt", item.updatedAt)
-            )
+            val obj = JSONObject()
+                .put("id", item.id)
+                .put("title", item.title)
+                .put("sourceId", item.sourceId)
+                .put("sourceName", item.sourceName)
+                .put("mangaUrl", item.mangaUrl)
+                .put("thumbnailUrl", item.thumbnailUrl ?: "")
+                .put("knownChapters", item.knownChapters)
+                .put("unreadCount", item.unreadCount)
+                .put("readChapterUrls", readArr)
+                .put("readChapterKeys", keyArr)
+                .put("lastCheckedAt", item.lastCheckedAt)
+                .put("updatedAt", item.updatedAt)
+            if (item.hidden) obj.put("hidden", true)
+            arr.put(obj)
         }
         return JSONObject()
             .put("version", FORMAT_VERSION)

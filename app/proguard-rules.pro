@@ -34,3 +34,6 @@
 -dontwarn kotlinx.serialization.**
 -keep class kotlinx.coroutines.** { *; }
 -dontwarn kotlinx.coroutines.**
+
+-keep class org.aomedia.avif.android.** { *; }
+-dontwarn org.aomedia.avif.android.**

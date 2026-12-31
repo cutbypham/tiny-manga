@@ -24,13 +24,14 @@ import java.util.zip.ZipFile
 interface ComicSource : Closeable {
     val title: String
     val pageCount: Int
+    val hasFileCache: Boolean get() = false
     fun openPageStream(index: Int): InputStream?
     fun readPageBytes(index: Int): ByteArray? = openPageStream(index)?.use { it.readBytes() }
     fun getCachedPageFile(index: Int): File? = null
 }
 
 object ComicSourceLoader {
-    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif", "jxl")
 
     fun isImageName(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
@@ -205,18 +206,23 @@ private class CbzComicSource(context: Context, uri: Uri) : ComicSource {
     private val entryNames: List<String>
 
     init {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            cachedArchive.outputStream().use { output ->
-                input.copyTo(output, bufferSize = 64 * 1024)
-            }
-        } ?: error("Cannot open CBZ stream")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                cachedArchive.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: error("Cannot open CBZ stream")
 
-        zipFile = ZipFile(cachedArchive)
-        entryNames = zipFile.entries().asSequence()
-            .filter { !it.isDirectory && ComicSourceLoader.isImageName(it.name) }
-            .map { it.name }
-            .sortedWith(NaturalSort)
-            .toList()
+            zipFile = ZipFile(cachedArchive)
+            entryNames = zipFile.entries().asSequence()
+                .filter { !it.isDirectory && ComicSourceLoader.isImageName(it.name) }
+                .map { it.name }
+                .sortedWith(NaturalSort)
+                .toList()
+        } catch (t: Throwable) {
+            runCatching { cachedArchive.delete() }
+            throw t
+        }
     }
 
     override val pageCount: Int

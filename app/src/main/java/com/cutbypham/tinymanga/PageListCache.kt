@@ -100,6 +100,13 @@ object PageListCache {
         }
     }
 
+    fun remove(context: Context, sourceId: Long, chapterUrl: String) {
+        if (chapterUrl.isBlank()) return
+        val key = cacheKey(sourceId, chapterUrl)
+        memCache.remove(key)
+        runCatching { fileFor(context, key).delete() }
+    }
+
     fun clearAll(context: Context) {
         memCache.clear()
         cachedDir = null

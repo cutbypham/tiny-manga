@@ -77,10 +77,26 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isUpdatingLibrary = false
 
     private lateinit var tvHeaderTitle: TextView
+    private lateinit var tvHomeworkBadge: TextView
     private lateinit var tvHeaderMeta: TextView
+    private lateinit var btnHeaderClearHistory: ImageButton
+    private lateinit var undoHistoryBar: LinearLayout
+    private lateinit var tvUndoHistoryMsg: TextView
+    private lateinit var btnUndoHistory: Button
+    private var undoHistorySnapshot: List<ReadingProgress> = emptyList()
+    private var hideUndoHistoryRunnable: Runnable? = null
+    private var versionTapCount: Int = 0
+    private var lastVersionTapMs: Long = 0L
+    private val profileListener: (Boolean) -> Unit = { _ ->
+        selectedLibraryIds.clear()
+        lastLibSelectedPos = -1
+        selectedHistoryIds.clear()
+        lastHistSelectedPos = -1
+        hideUndoHistoryBanner()
+        if (searchOpen) closeSearch() else refreshUi()
+    }
     private lateinit var mainThumbDock: LinearLayout
     private lateinit var btnDockSearch: ImageButton
-    private lateinit var btnDockMore: ImageButton
     private lateinit var mainSearchDock: LinearLayout
     private lateinit var btnSearchClose: ImageButton
     private lateinit var etMainSearch: EditText
@@ -92,6 +108,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAppUpdateStatus: TextView
     private lateinit var tvAppVersion: TextView
     private lateinit var tvCacheStatus: TextView
+    private lateinit var tvDownloadsStatus: TextView
+    private lateinit var btnToggleAutoDeleteDl: Button
     private lateinit var tvAutoUpdateStatus: TextView
     private lateinit var btnToggleAutoUpdate: Button
     private lateinit var panelLibrary: LinearLayout
@@ -111,9 +129,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLibSelCount: TextView
     private lateinit var mainBottomNav: LinearLayout
     private lateinit var libSelectionDock: LinearLayout
+    private lateinit var btnLibBatchUpdate: Button
+    private lateinit var btnLibBatchRead: Button
+    private lateinit var btnLibBatchRemove: Button
     private val selectedLibraryIds = linkedSetOf<String>()
     private var lastLibSelectedPos: Int = -1
     private var displayedLibraryEntries: List<LibraryEntry> = emptyList()
+    private val selectedHistoryIds = linkedSetOf<String>()
+    private var lastHistSelectedPos: Int = -1
+    private var displayedHistoryItems: List<ReadingProgress> = emptyList()
 
     private lateinit var libraryAdapter: LibraryAdapter
     private lateinit var recentAdapter: RecentAdapter
@@ -156,11 +180,13 @@ class MainActivity : AppCompatActivity() {
             StorageManager.setStorageTreeUri(this, uri)
             ChapterDownloader.clearCache()
             refreshBackupStatus()
+            refreshDownloadsStatus()
             executor.execute {
                 StorageManager.ensureSubfolders(this)
                 val res = BackupManager.runAutoBackupBlocking(this, force = true)
                 runOnUiThread {
                     refreshBackupStatus()
+                    refreshDownloadsStatus()
                     if (res.isSuccess) {
                         Toast.makeText(this, "Storage folder set (autobackup/ & downloads/)", Toast.LENGTH_SHORT).show()
                     }
@@ -207,10 +233,27 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle)
+        tvHomeworkBadge = findViewById(R.id.tvHomeworkBadge)
+        tvHomeworkBadge.setOnClickListener {
+            ProfileManager.lockToMain(force = true)
+            Toast.makeText(this, "Back to Main", Toast.LENGTH_SHORT).show()
+        }
         tvHeaderMeta = findViewById(R.id.tvHeaderMeta)
+        ProfileManager.addListener(profileListener)
+        btnHeaderClearHistory = findViewById(R.id.btnHeaderClearHistory)
+        undoHistoryBar = findViewById(R.id.undoHistoryBar)
+        tvUndoHistoryMsg = findViewById(R.id.tvUndoHistoryMsg)
+        btnUndoHistory = findViewById(R.id.btnUndoHistory)
+        btnUndoHistory.setOnClickListener {
+            val restore = undoHistorySnapshot
+            hideUndoHistoryBanner()
+            if (restore.isNotEmpty()) {
+                ProgressStore.restoreAll(this, restore)
+                refreshUi()
+            }
+        }
         mainThumbDock = findViewById(R.id.mainThumbDock)
         btnDockSearch = findViewById(R.id.btnDockSearch)
-        btnDockMore = findViewById(R.id.btnDockMore)
         mainSearchDock = findViewById(R.id.mainSearchDock)
         btnSearchClose = findViewById(R.id.btnSearchClose)
         etMainSearch = findViewById(R.id.etMainSearch)
@@ -242,23 +285,43 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btnLibSelClose).setOnClickListener {
             selectedLibraryIds.clear()
             lastLibSelectedPos = -1
+            selectedHistoryIds.clear()
+            lastHistSelectedPos = -1
             refreshUi()
         }
         findViewById<Button>(R.id.btnLibSelAll).setOnClickListener {
-            selectedLibraryIds.clear()
-            displayedLibraryEntries.forEach { selectedLibraryIds.add(it.id) }
+            if (currentTab == Tab.HISTORY) {
+                selectedHistoryIds.clear()
+                displayedHistoryItems.forEach { selectedHistoryIds.add(it.id) }
+            } else {
+                selectedLibraryIds.clear()
+                displayedLibraryEntries.forEach { selectedLibraryIds.add(it.id) }
+            }
             refreshUi()
         }
         findViewById<Button>(R.id.btnLibSelInvert).setOnClickListener {
-            val next = linkedSetOf<String>()
-            displayedLibraryEntries.forEach { if (it.id !in selectedLibraryIds) next.add(it.id) }
-            selectedLibraryIds.clear()
-            selectedLibraryIds.addAll(next)
+            if (currentTab == Tab.HISTORY) {
+                val next = linkedSetOf<String>()
+                displayedHistoryItems.forEach { if (it.id !in selectedHistoryIds) next.add(it.id) }
+                selectedHistoryIds.clear()
+                selectedHistoryIds.addAll(next)
+            } else {
+                val next = linkedSetOf<String>()
+                displayedLibraryEntries.forEach { if (it.id !in selectedLibraryIds) next.add(it.id) }
+                selectedLibraryIds.clear()
+                selectedLibraryIds.addAll(next)
+            }
             refreshUi()
         }
-        findViewById<Button>(R.id.btnLibBatchUpdate).setOnClickListener { batchUpdateSelectedLibrary() }
-        findViewById<Button>(R.id.btnLibBatchRead).setOnClickListener { batchMarkSelectedLibraryRead() }
-        findViewById<Button>(R.id.btnLibBatchRemove).setOnClickListener { batchRemoveSelectedLibrary() }
+        btnLibBatchUpdate = findViewById(R.id.btnLibBatchUpdate)
+        btnLibBatchRead = findViewById(R.id.btnLibBatchRead)
+        btnLibBatchRemove = findViewById(R.id.btnLibBatchRemove)
+        btnLibBatchUpdate.setOnClickListener { batchUpdateSelectedLibrary() }
+        btnLibBatchRead.setOnClickListener { batchMarkSelectedLibraryRead() }
+        btnLibBatchRemove.setOnClickListener {
+            if (currentTab == Tab.HISTORY) batchRemoveSelectedHistory()
+            else batchRemoveSelectedLibrary()
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -266,6 +329,11 @@ class MainActivity : AppCompatActivity() {
                     selectedLibraryIds.isNotEmpty() -> {
                         selectedLibraryIds.clear()
                         lastLibSelectedPos = -1
+                        refreshUi()
+                    }
+                    selectedHistoryIds.isNotEmpty() -> {
+                        selectedHistoryIds.clear()
+                        lastHistSelectedPos = -1
                         refreshUi()
                     }
                     searchOpen -> closeSearch()
@@ -329,17 +397,37 @@ class MainActivity : AppCompatActivity() {
 
         recentAdapter = RecentAdapter(
             executor = imageExecutor,
-            onClick = { item -> openHistoryItem(item, autoResume = false) },
-            onPlayClick = { item -> openHistoryItem(item, autoResume = true) },
-            onLongClick = { item ->
-                UiSheet.showActionSheet(
-                    this,
-                    item.title,
-                    listOf(SheetAction("Remove from History", destructive = true) {
-                        ProgressStore.remove(this, item.id)
+            isSelecting = { selectedHistoryIds.isNotEmpty() },
+            isSelected = { item -> item.id in selectedHistoryIds },
+            onClick = { item, pos ->
+                if (selectedHistoryIds.isNotEmpty()) {
+                    if (!selectedHistoryIds.remove(item.id)) selectedHistoryIds.add(item.id)
+                    lastHistSelectedPos = pos
+                    if (selectedHistoryIds.isNotEmpty()) {
+                        tvLibSelCount.text = "${selectedHistoryIds.size} SELECTED"
+                        recentAdapter.notifyItemChanged(pos)
+                    } else {
                         refreshUi()
-                    })
-                )
+                    }
+                } else {
+                    openHistoryItem(item, autoResume = false)
+                }
+            },
+            onPlayClick = { item -> openHistoryItem(item, autoResume = true) },
+            onLongClick = { item, pos ->
+                if (selectedHistoryIds.isEmpty()) {
+                    selectedHistoryIds.add(item.id)
+                    lastHistSelectedPos = pos
+                } else if (lastHistSelectedPos in displayedHistoryItems.indices && pos in displayedHistoryItems.indices) {
+                    val from = minOf(lastHistSelectedPos, pos)
+                    val to = maxOf(lastHistSelectedPos, pos)
+                    for (i in from..to) selectedHistoryIds.add(displayedHistoryItems[i].id)
+                    lastHistSelectedPos = pos
+                } else {
+                    if (!selectedHistoryIds.remove(item.id)) selectedHistoryIds.add(item.id)
+                    lastHistSelectedPos = pos
+                }
+                refreshUi()
             }
         )
         rvRecent.setHasFixedSize(true)
@@ -361,6 +449,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (ext.sources.any { it is ConfigurableSource }) {
                     actions.add(SheetAction("Extension Settings") { openExtensionSettings(ext) })
+                }
+                if (ProfileManager.isHomeworkMode) {
+                    val isHidden = ProfileManager.isExtensionHidden(this, ext.pkgName)
+                    actions.add(SheetAction(if (isHidden) "Show in Main" else "Hide from Main (Homework only)") {
+                        ProfileManager.setExtensionHidden(this, ext.pkgName, !isHidden)
+                        refreshUi()
+                        Toast.makeText(
+                            this,
+                            if (isHidden) "${ext.displayName} visible in Main" else "${ext.displayName} hidden from Main",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    })
                 }
                 actions.add(SheetAction("Uninstall", destructive = true) { uninstallExtension(ext) })
                 UiSheet.showActionSheet(this, ext.displayName, actions)
@@ -394,17 +494,14 @@ class MainActivity : AppCompatActivity() {
         }
         btnDockSearch.setOnClickListener { openSearch() }
         btnSearchClose.setOnClickListener { closeSearch() }
-        btnDockMore.setOnClickListener {
-            if (currentTab == Tab.HISTORY) {
-                UiSheet.showActionSheet(
-                    this,
-                    "HISTORY",
-                    listOf(SheetAction("Clear all history", destructive = true) {
-                        ProgressStore.loadAll(this).keys.forEach { ProgressStore.remove(this, it) }
-                        refreshUi()
-                    })
-                )
-            }
+        btnHeaderClearHistory.setOnClickListener {
+            val snapshot = ProgressStore.loadAll(this).values.toList()
+            if (snapshot.isEmpty()) return@setOnClickListener
+            ProgressStore.removeAll(this, snapshot.map { it.id })
+            selectedHistoryIds.clear()
+            lastHistSelectedPos = -1
+            refreshUi()
+            showUndoHistoryBanner(snapshot)
         }
 
         etMainSearch.addTextChangedListener(object : TextWatcher {
@@ -449,6 +546,7 @@ class MainActivity : AppCompatActivity() {
             switchTab(Tab.LIBRARY)
         }
         findViewById<LinearLayout>(R.id.tabHistory).setOnClickListener {
+            if (selectedHistoryIds.isNotEmpty()) return@setOnClickListener
             val now = SystemClock.elapsedRealtime()
             if (now - lastHistoryTabTapMs <= 450L) {
                 lastHistoryTabTapMs = 0L
@@ -498,7 +596,26 @@ class MainActivity : AppCompatActivity() {
         tvAppUpdateStatus = inflated.findViewById(R.id.tvAppUpdateStatus)
         tvAppVersion = inflated.findViewById(R.id.tvAppVersion)
         tvAppVersion.text = "TINY-MANGA V${BuildConfig.VERSION_NAME}"
+        tvAppVersion.setOnClickListener {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastVersionTapMs > 1500L) versionTapCount = 0
+            lastVersionTapMs = now
+            versionTapCount++
+            if (versionTapCount >= 3) {
+                versionTapCount = 0
+                if (ProfileManager.isHomeworkMode) {
+                    ProfileManager.lockToMain(force = true)
+                    Toast.makeText(this, "Back to Main", Toast.LENGTH_SHORT).show()
+                } else {
+                    ProfileManager.enterHomeworkMode()
+                    Toast.makeText(this, "Homework mode unlocked", Toast.LENGTH_SHORT).show()
+                    switchTab(Tab.LIBRARY)
+                }
+            }
+        }
         tvCacheStatus = inflated.findViewById(R.id.tvCacheStatus)
+        tvDownloadsStatus = inflated.findViewById(R.id.tvDownloadsStatus)
+        btnToggleAutoDeleteDl = inflated.findViewById(R.id.btnToggleAutoDeleteDl)
         tvAutoUpdateStatus = inflated.findViewById(R.id.tvAutoUpdateStatus)
         btnToggleAutoUpdate = inflated.findViewById(R.id.btnToggleAutoUpdate)
 
@@ -523,6 +640,55 @@ class MainActivity : AppCompatActivity() {
         }
         inflated.findViewById<Button>(R.id.btnCheckAppUpdate).setOnClickListener {
             checkAppUpdateInteractive()
+        }
+        btnToggleAutoDeleteDl.setOnClickListener {
+            val next = !ChapterDownloader.isAutoDeleteAfterRead(this)
+            ChapterDownloader.setAutoDeleteAfterRead(this, next)
+            refreshDownloadsStatus()
+        }
+        inflated.findViewById<Button>(R.id.btnClearReadDownloads).setOnClickListener {
+            val appCtx = applicationContext
+            executor.execute {
+                val res = ChapterDownloader.clearReadAndOrphanedDownloads(appCtx)
+                runOnUiThread {
+                    refreshDownloadsStatus()
+                    val msg = if (res.deletedChapters > 0) {
+                        "Deleted ${res.deletedChapters} read/orphaned chapter(s) (%.1f MB)".format(
+                            Locale.ENGLISH,
+                            res.freedBytes / (1024.0 * 1024.0)
+                        )
+                    } else {
+                        "No read or orphaned downloads"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        inflated.findViewById<Button>(R.id.btnClearAllDownloads).setOnClickListener {
+            UiSheet.showActionSheet(
+                this,
+                "Clear all downloads?",
+                listOf(
+                    SheetAction("Delete all downloaded chapters", destructive = true) {
+                        val appCtx = applicationContext
+                        executor.execute {
+                            val res = ChapterDownloader.clearAllDownloads(appCtx)
+                            runOnUiThread {
+                                refreshDownloadsStatus()
+                                val msg = if (res.deletedChapters > 0) {
+                                    "Cleared ${res.deletedChapters} downloaded chapter(s) (%.1f MB)".format(
+                                        Locale.ENGLISH,
+                                        res.freedBytes / (1024.0 * 1024.0)
+                                    )
+                                } else {
+                                    "No downloaded chapters"
+                                }
+                                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+            )
         }
         inflated.findViewById<Button>(R.id.btnClearCache).setOnClickListener {
             executor.execute {
@@ -691,7 +857,7 @@ class MainActivity : AppCompatActivity() {
     private fun collectGlobalSearchSources(): List<CatalogueSource> {
         val seenIds = mutableSetOf<Long>()
         val result = mutableListOf<CatalogueSource>()
-        for (ext in ExtensionHost.listInstalled(this)) {
+        for (ext in ProfileManager.getVisibleExtensions(this, ExtensionHost.listInstalled(this))) {
             val catalogue = ext.sources.filterIsInstance<CatalogueSource>()
             if (catalogue.isEmpty()) continue
             val en = catalogue.filter { it.lang.equals("en", ignoreCase = true) }
@@ -724,7 +890,7 @@ class MainActivity : AppCompatActivity() {
                 pool.execute {
                     runCatching {
                         val mp = runBlocking {
-                            withTimeout(10_000L) {
+                            withTimeout(25_000L) {
                                 src.getSearchManga(1, query, src.getFilterList())
                             }
                         }
@@ -815,6 +981,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun uninstallExtension(ext: InstalledExtension) {
+        if (ProfileManager.isHomeworkMode) {
+            ProfileManager.pauseAutoLockForInstall(this, null)
+        }
         val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${ext.pkgName}"))
         runCatching { startActivity(intent) }
             .onFailure { Toast.makeText(this, "Cannot uninstall: ${it.message}", Toast.LENGTH_SHORT).show() }
@@ -867,7 +1036,7 @@ class MainActivity : AppCompatActivity() {
                 pool.execute {
                     val outcome = runCatching {
                         runBlocking {
-                            withTimeout(12_000L) {
+                            withTimeout(25_000L) {
                                 val filters = runCatching { src.getFilterList() }
                                     .getOrElse { eu.kanade.tachiyomi.source.model.FilterList() }
                                 src.getSearchManga(1, query, filters)
@@ -1055,6 +1224,9 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+                if (ProfileManager.isHomeworkMode) {
+                    ProfileManager.pauseAutoLockForInstall(this, item.pkg)
+                }
                 val installIntent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1113,20 +1285,33 @@ class MainActivity : AppCompatActivity() {
         if (targets.isEmpty() || isUpdatingLibrary) return
         isUpdatingLibrary = true
         tvUpdateBanner.visibility = View.VISIBLE
-        tvUpdateBanner.text = "Updating ${targets.size} selected: 0/${targets.size}..."
+        tvUpdateBanner.text = "Updating ${targets.size} selected: 0/${targets.size} · TAP TO CANCEL"
+        tvUpdateBanner.setOnClickListener {
+            LibraryUpdater.cancelUpdate()
+            tvUpdateBanner.text = "Cancelling update..."
+        }
         executor.execute {
             val summary = LibraryUpdater.updateEntriesBlocking(applicationContext, targets) { done, count ->
-                runOnUiThread { tvUpdateBanner.text = "Updating ${targets.size} selected: $done/$count..." }
+                if (!LibraryUpdater.isCancelled()) {
+                    runOnUiThread { tvUpdateBanner.text = "Updating ${targets.size} selected: $done/$count · TAP TO CANCEL" }
+                }
             }
             isUpdatingLibrary = false
             runOnUiThread {
+                tvUpdateBanner.setOnClickListener(null)
                 tvUpdateBanner.visibility = View.GONE
+                AppUpdateChecker.pendingRelease?.let { info ->
+                    tvUpdateBanner.visibility = View.VISIBLE
+                    tvUpdateBanner.text = "UPDATE AVAILABLE: ${info.tagName} — TAP TO INSTALL"
+                    tvUpdateBanner.setOnClickListener { showAppUpdateDialog(info) }
+                }
                 refreshUi()
-                Toast.makeText(
-                    this,
-                    if (summary.foundNew > 0) "Found ${summary.foundNew} new chapter(s)" else "All caught up",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = when {
+                    summary.cancelled -> "Update cancelled"
+                    summary.foundNew > 0 -> "Found ${summary.foundNew} new chapter(s)"
+                    else -> "All caught up"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1154,6 +1339,46 @@ class MainActivity : AppCompatActivity() {
         lastLibSelectedPos = -1
         refreshUi()
         Toast.makeText(this, "Marked ${targets.size} manga read", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showUndoHistoryBanner(removed: List<ReadingProgress>) {
+        if (removed.isEmpty()) return
+        hideUndoHistoryRunnable?.let { mainHandler.removeCallbacks(it) }
+        undoHistorySnapshot = removed
+        tvUndoHistoryMsg.text = if (removed.size == 1) "REMOVED 1 ITEM" else "CLEARED ${removed.size} ITEMS"
+        undoHistoryBar.animate().cancel()
+        undoHistoryBar.alpha = 0f
+        undoHistoryBar.visibility = View.VISIBLE
+        undoHistoryBar.animate().alpha(1f).setDuration(140L).start()
+        val r = Runnable {
+            undoHistoryBar.animate().alpha(0f).setDuration(180L).withEndAction {
+                undoHistoryBar.visibility = View.GONE
+                undoHistoryBar.alpha = 1f
+                undoHistorySnapshot = emptyList()
+            }.start()
+        }
+        hideUndoHistoryRunnable = r
+        mainHandler.postDelayed(r, 3000L)
+    }
+
+    private fun hideUndoHistoryBanner() {
+        hideUndoHistoryRunnable?.let { mainHandler.removeCallbacks(it) }
+        hideUndoHistoryRunnable = null
+        undoHistoryBar.animate().cancel()
+        undoHistoryBar.visibility = View.GONE
+        undoHistoryBar.alpha = 1f
+        undoHistorySnapshot = emptyList()
+    }
+
+    private fun batchRemoveSelectedHistory() {
+        val ids = selectedHistoryIds.toSet()
+        if (ids.isEmpty()) return
+        val snapshot = ProgressStore.loadAll(this).values.filter { it.id in ids }
+        ProgressStore.removeAll(this, ids)
+        selectedHistoryIds.clear()
+        lastHistSelectedPos = -1
+        refreshUi()
+        showUndoHistoryBanner(snapshot)
     }
 
     private fun batchRemoveSelectedLibrary() {
@@ -1281,20 +1506,16 @@ class MainActivity : AppCompatActivity() {
                         chapters = res.chapters
                     )
                 )
-                val unreadNow = res.chapters.count {
-                    !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, allReadKeys)
-                }
-                val diff = (res.chapters.size - entry.knownChapters).coerceAtLeast(0)
-                LibraryStore.upsert(
-                    this,
-                    entry.copy(
-                        knownChapters = res.chapters.size,
-                        unreadCount = unreadNow,
-                        readChapterKeys = allReadKeys,
-                        lastCheckedAt = ProgressStore.nowIso(),
-                        updatedAt = ProgressStore.nowIso()
-                    )
+                val diff = LibraryStore.applyLibraryUpdate(
+                    context = this,
+                    seriesId = entry.id,
+                    chapters = res.chapters,
+                    discoveredReadKeys = res.discoveredReadKeys,
+                    thumbnailUrl = res.mangaDetails?.thumbnail_url
                 )
+                val unreadNow = res.chapters.count {
+                    !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, entry.readChapterKeys + res.discoveredReadKeys)
+                }
                 refreshUi()
                 Toast.makeText(
                     this,
@@ -1318,12 +1539,18 @@ class MainActivity : AppCompatActivity() {
         }
         isUpdatingLibrary = true
         tvUpdateBanner.visibility = View.VISIBLE
-        tvUpdateBanner.text = "Updating library: 0/$total..."
+        tvUpdateBanner.text = "Updating library: 0/$total · TAP TO CANCEL"
+        tvUpdateBanner.setOnClickListener {
+            LibraryUpdater.cancelUpdate()
+            tvUpdateBanner.text = "Cancelling update..."
+        }
         executor.execute {
             val summary = try {
                 LibraryUpdater.updateAllBlocking(applicationContext) { done, count ->
-                    runOnUiThread {
-                        tvUpdateBanner.text = "Updating library: $done/$count..."
+                    if (!LibraryUpdater.isCancelled()) {
+                        runOnUiThread {
+                            tvUpdateBanner.text = "Updating library: $done/$count · TAP TO CANCEL"
+                        }
                     }
                 }
             } finally {
@@ -1331,11 +1558,21 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 swipeRefreshLibrary.isRefreshing = false
+                tvUpdateBanner.setOnClickListener(null)
                 tvUpdateBanner.visibility = View.GONE
+                AppUpdateChecker.pendingRelease?.let { info ->
+                    tvUpdateBanner.visibility = View.VISIBLE
+                    tvUpdateBanner.text = "UPDATE AVAILABLE: ${info.tagName} — TAP TO INSTALL"
+                    tvUpdateBanner.setOnClickListener { showAppUpdateDialog(info) }
+                }
                 refreshUi()
-                val msg = buildString {
-                    append(if (summary.foundNew > 0) "Found ${summary.foundNew} new chapter(s)" else "All caught up")
-                    if (summary.missingSources > 0) append(" (${summary.missingSources} missing source)")
+                val msg = if (summary.cancelled) {
+                    "Update cancelled"
+                } else {
+                    buildString {
+                        append(if (summary.foundNew > 0) "Found ${summary.foundNew} new chapter(s)" else "All caught up")
+                        if (summary.missingSources > 0) append(" (${summary.missingSources} missing source)")
+                    }
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
@@ -1347,7 +1584,8 @@ class MainActivity : AppCompatActivity() {
         refreshUi()
         val force = hasResumedOnce
         hasResumedOnce = true
-        ExtensionHost.refreshAsync(applicationContext, forceRefresh = force) { _, changed ->
+        ExtensionHost.refreshAsync(applicationContext, forceRefresh = force) { next, changed ->
+            ProfileManager.onMainResumedAfterInstall(applicationContext, next)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && (changed || currentTab == Tab.BROWSE)) {
                     refreshUi()
@@ -1358,6 +1596,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        ProfileManager.removeListener(profileListener)
+        hideUndoHistoryRunnable?.let { mainHandler.removeCallbacks(it) }
         libExtSearchRunnable?.let { mainHandler.removeCallbacks(it) }
         executor.shutdownNow()
         imageExecutor.shutdownNow()
@@ -1535,6 +1775,10 @@ class MainActivity : AppCompatActivity() {
             selectedLibraryIds.clear()
             lastLibSelectedPos = -1
         }
+        if (tab != Tab.HISTORY) {
+            selectedHistoryIds.clear()
+            lastHistSelectedPos = -1
+        }
         if (searchOpen && tab == Tab.MORE) {
             etMainSearch.clearFocus()
             hideKeyboard(etMainSearch)
@@ -1674,6 +1918,28 @@ class MainActivity : AppCompatActivity() {
         imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
+    private fun refreshDownloadsStatus() {
+        if (panelMore == null) return
+        val enabled = ChapterDownloader.isAutoDeleteAfterRead(this)
+        btnToggleAutoDeleteDl.text = "Auto-delete after reading: ${if (enabled) "ON" else "OFF"}"
+        val appCtx = applicationContext
+        executor.execute {
+            val stats = ChapterDownloader.getDownloadsStats(appCtx)
+            runOnUiThread {
+                tvDownloadsStatus.text = if (!stats.hasStorageFolder) {
+                    "Set Storage Location first"
+                } else {
+                    "downloads/ · %.1f MB (%d %s)".format(
+                        Locale.ENGLISH,
+                        stats.totalBytes / (1024.0 * 1024.0),
+                        stats.chapterCount,
+                        if (stats.chapterCount == 1) "chapter" else "chapters"
+                    )
+                }
+            }
+        }
+    }
+
     private fun refreshCacheStatus() {
         if (panelMore == null) return
         val appCtx = applicationContext
@@ -1714,28 +1980,41 @@ class MainActivity : AppCompatActivity() {
         styleTab(Tab.MORE, ivTabMore)
 
         val selectingLib = currentTab == Tab.LIBRARY && selectedLibraryIds.isNotEmpty()
+        val selectingHist = currentTab == Tab.HISTORY && selectedHistoryIds.isNotEmpty()
+        val selecting = selectingLib || selectingHist
         swipeRefreshLibrary.isEnabled = !selectingLib
         mainTopBar.visibility = View.VISIBLE
-        mainBottomNav.visibility = if (selectingLib) View.GONE else View.VISIBLE
-        libSelectionDock.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        tvHomeworkBadge.visibility = if (ProfileManager.isHomeworkMode) View.VISIBLE else View.GONE
+        mainBottomNav.visibility = if (selecting) View.GONE else View.VISIBLE
+        libSelectionDock.visibility = if (selecting) View.VISIBLE else View.GONE
         if (selectingLib) {
             tvLibSelCount.text = "${selectedLibraryIds.size} SELECTED"
+        } else if (selectingHist) {
+            tvLibSelCount.text = "${selectedHistoryIds.size} SELECTED"
         }
+        btnLibBatchUpdate.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        btnLibBatchRead.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        btnLibBatchRemove.text = if (selectingHist) "REMOVE FROM HISTORY" else "REMOVE"
+        btnLibBatchRemove.setTextColor(if (selectingHist) 0xFFEF4444.toInt() else 0xFFFAFAFA.toInt())
 
         panelLibrary.visibility = View.GONE
         rvRecent.visibility = View.GONE
         rvBrowseTab.visibility = View.GONE
         panelMore?.visibility = View.GONE
         tvEmptyState.visibility = View.GONE
+        btnHeaderClearHistory.visibility = View.GONE
 
-        val showSearch = currentTab != Tab.MORE && searchOpen && !selectingLib
+        val showSearch = currentTab != Tab.MORE && searchOpen && !selecting
         mainSearchDock.visibility = if (showSearch) View.VISIBLE else View.GONE
-        mainThumbDock.visibility = if (currentTab == Tab.MORE || selectingLib || showSearch) View.GONE else View.VISIBLE
-        btnDockMore.visibility = if (currentTab == Tab.HISTORY) View.VISIBLE else View.GONE
+        mainThumbDock.visibility = if (currentTab == Tab.MORE || selecting || showSearch) View.GONE else View.VISIBLE
         btnDockSearch.visibility = View.VISIBLE
         val libPadBottom = ((if (showSearch || selectingLib) 10 else 72) * resources.displayMetrics.density).toInt()
         if (rvLibrary.paddingBottom != libPadBottom) {
             rvLibrary.setPadding(rvLibrary.paddingLeft, rvLibrary.paddingTop, rvLibrary.paddingRight, libPadBottom)
+        }
+        val histPadBottom = ((if (showSearch || selectingHist) 10 else 72) * resources.displayMetrics.density).toInt()
+        if (rvRecent.paddingBottom != histPadBottom) {
+            rvRecent.setPadding(rvRecent.paddingLeft, rvRecent.paddingTop, rvRecent.paddingRight, histPadBottom)
         }
         if (selectingLib) libraryAdapter.clearExtSection()
         val showGlobalCta = currentTab == Tab.BROWSE && showSearch && searchQuery.isNotBlank() && !globalSearchActive
@@ -1788,6 +2067,8 @@ class MainActivity : AppCompatActivity() {
                         .map { it.first to it.second.indices }
                 }
                 tvHeaderMeta.text = "${matched.size} ITEMS"
+                btnHeaderClearHistory.visibility = if (!selectingHist && rawItems.isNotEmpty()) View.VISIBLE else View.GONE
+                displayedHistoryItems = matched.map { it.first }
                 recentAdapter.submit(matched, libMap)
                 rvRecent.visibility = View.VISIBLE
                 if (matched.isEmpty()) {
@@ -1799,9 +2080,10 @@ class MainActivity : AppCompatActivity() {
                 tvHeaderTitle.text = "Browse"
                 rvBrowseTab.visibility = View.VISIBLE
                 if (!globalSearchActive) {
-                    val installed = ExtensionHost.getLastInstalled()
+                    val allInstalled = ExtensionHost.getLastInstalled()
+                    val installed = ProfileManager.getVisibleExtensions(this, allInstalled)
                     tvHeaderMeta.text = "${installed.size} INSTALLED"
-                    val installedPkgs = installed.map { it.pkgName }.toSet()
+                    val installedPkgs = allInstalled.map { it.pkgName }.toSet()
                     val repoByPkg = cachedRepoExtensions.associateBy { it.pkg }
 
                     val rows = mutableListOf<BrowseRow>()
@@ -1864,12 +2146,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             Tab.MORE -> {
-                tvHeaderTitle.text = "More"
+                tvHeaderTitle.text = "Settings"
                 tvHeaderMeta.text = "V${BuildConfig.VERSION_NAME}"
                 ensureMorePanelInflated().visibility = View.VISIBLE
                 refreshBackupStatus()
                 refreshAutoUpdateStatus()
                 refreshAppUpdateStatus()
+                refreshDownloadsStatus()
                 refreshCacheStatus()
             }
         }
@@ -2127,9 +2410,11 @@ class MainActivity : AppCompatActivity() {
 
     private class RecentAdapter(
         private val executor: java.util.concurrent.ExecutorService,
-        private val onClick: (ReadingProgress) -> Unit,
+        private val isSelecting: () -> Boolean,
+        private val isSelected: (ReadingProgress) -> Boolean,
+        private val onClick: (ReadingProgress, Int) -> Unit,
         private val onPlayClick: (ReadingProgress) -> Unit,
-        private val onLongClick: (ReadingProgress) -> Unit
+        private val onLongClick: (ReadingProgress, Int) -> Unit
     ) : RecyclerView.Adapter<RecentAdapter.VH>() {
 
         companion object {
@@ -2138,6 +2423,7 @@ class MainActivity : AppCompatActivity() {
 
         private var items: List<Pair<ReadingProgress, IntArray>> = emptyList()
         private var libMap: Map<String, LibraryEntry> = emptyMap()
+        private var selectableBgResId: Int = 0
 
         private val dateFmt = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
         private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
@@ -2163,7 +2449,22 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val (item, indices) = items[position]
             val lib = libMap[item.id]
-            holder.title.text = FuzzyMatcher.highlight(item.title, indices)
+            val selected = isSelected(item)
+            val selecting = isSelecting()
+            if (selected) {
+                holder.itemView.setBackgroundColor(0xFF1A1A1D.toInt())
+                holder.title.text = "✓ ${item.title}"
+                holder.title.setTextColor(0xFFFFFFFF.toInt())
+            } else {
+                if (selectableBgResId == 0) {
+                    val tv = android.util.TypedValue()
+                    holder.itemView.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                    selectableBgResId = tv.resourceId
+                }
+                holder.itemView.setBackgroundResource(selectableBgResId)
+                holder.title.text = FuzzyMatcher.highlight(item.title, indices)
+                holder.title.setTextColor(0xFFFAFAFA.toInt())
+            }
 
             val chText = item.chapter.trim().replace(TRAILING_ZERO_REGEX, "$1")
             val formattedCh = if (
@@ -2204,10 +2505,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            holder.playBtn.visibility = if (selecting) View.GONE else View.VISIBLE
             holder.playBtn.setOnClickListener { onPlayClick(item) }
-            holder.itemView.setOnClickListener { onClick(item) }
+            holder.itemView.setOnClickListener { onClick(item, position) }
             holder.itemView.setOnLongClickListener {
-                onLongClick(item)
+                onLongClick(item, position)
                 true
             }
         }
@@ -2347,10 +2649,12 @@ class MainActivity : AppCompatActivity() {
                     val ext = row.ext
                     val repoTag = row.repoMatch?.repoShortName?.takeIf { it.isNotBlank() }?.let { " @$it" }.orEmpty()
                     h.name.text = FuzzyMatcher.highlight(ext.displayName, row.indices)
+                    val hwTag = if (ProfileManager.isHomeworkMode && ProfileManager.isExtensionHidden(h.itemView.context, ext.pkgName)) "HW" else null
                     h.meta.text = listOfNotNull(
                         ExtensionRepoClient.languageLabel(ext.lang),
                         ext.versionName + repoTag,
-                        if (ext.isNsfw) "18+" else null
+                        if (ext.isNsfw) "18+" else null,
+                        hwTag
                     ).joinToString(" · ")
                     val icon = pkgIconCache.getOrPut(ext.pkgName) {
                         runCatching {

@@ -28,7 +28,12 @@ object ImageCache {
     private val trimRunning = AtomicBoolean(false)
     private val trimExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-cache-trim"))
     private val coverLocks = Array(64) { Any() }
+    private val fetchLocks = Array(128) { Any() }
     private val dirCache = ConcurrentHashMap<String, File>()
+
+    /** Shared per-URL lock so prefetchers, detail prewarm, and the reader never download the same page twice. */
+    internal fun fetchLock(url: String): Any =
+        fetchLocks[(url.hashCode() and 0x7fffffff) % fetchLocks.size]
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
     private val coverMemCache = object : LruCache<String, Bitmap>(
@@ -61,6 +66,15 @@ object ImageCache {
         return file.exists() && file.length() > 0L
     }
 
+    fun delete(context: Context, bucket: String, url: String) {
+        if (url.isBlank()) return
+        runCatching {
+            val file = keyFile(context, bucket, url)
+            PageDecoder.invalidateValidatedFile(file)
+            file.delete()
+        }
+    }
+
     fun getFile(context: Context, bucket: String, url: String): File? {
         val file = keyFile(context, bucket, url)
         if (!file.exists() || file.length() == 0L) return null
@@ -86,6 +100,7 @@ object ImageCache {
                 file.writeBytes(bytes)
                 tmp.delete()
             }
+            PageDecoder.invalidateValidatedFile(file)
             if (writesSinceTrim.incrementAndGet() >= TRIM_WRITE_INTERVAL && trimRunning.compareAndSet(false, true)) {
                 writesSinceTrim.set(0)
                 val appCtx = context.applicationContext
@@ -172,9 +187,39 @@ object ImageCache {
         if (bytes == null) return null
         if (cached == null) putBytes(context, "covers", url, bytes)
 
+        val decodeTarget = targetWidth.coerceAtLeast(96)
+        val isAvif = PageDecoder.isAvifBytes(bytes)
+        if (isAvif) {
+            PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.let { decoded ->
+                decoded.prepareToDraw()
+                coverMemCache.put(url, decoded)
+                return decoded
+            }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (!isAvif) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0) {
+            PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.let { decoded ->
+                decoded.prepareToDraw()
+                coverMemCache.put(url, decoded)
+                return decoded
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                val decoded = runCatching {
+                    val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                    android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        var s = 1
+                        while (info.size.width / (s * 2) >= decodeTarget) s *= 2
+                        if (s > 1) decoder.setTargetSampleSize(s)
+                    }
+                }.getOrNull()
+                if (decoded != null) {
+                    decoded.prepareToDraw()
+                    coverMemCache.put(url, decoded)
+                    return decoded
+                }
+            }
             if (cached != null) {
                 runCatching { keyFile(context, "covers", url).delete() }
             }
@@ -182,19 +227,22 @@ object ImageCache {
             return null
         }
 
-        val decodeTarget = targetWidth.coerceAtLeast(96)
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
         }
-        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }
-            .getOrNull()
-            ?.also {
-                it.prepareToDraw()
-                coverMemCache.put(url, it)
-            }
+        val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+        if (decoded != null) {
+            decoded.prepareToDraw()
+            coverMemCache.put(url, decoded)
+            return decoded
+        }
+        return PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.also {
+            it.prepareToDraw()
+            coverMemCache.put(url, it)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -210,7 +258,7 @@ object ImageCache {
     }
 
     fun cacheSizeBytes(context: Context): Long {
-        val dirs = listOf("img_cache", "chapter_cache", "pagelist_cache", "browse_cache")
+        val dirs = listOf("img_cache", "chapter_cache", "pagelist_cache", "browse_cache", "ext_apks", "dl_tmp")
         var total = 0L
         for (name in dirs) {
             val root = File(context.cacheDir, name)
@@ -221,15 +269,28 @@ object ImageCache {
         return total
     }
 
+    fun cleanupTempApks(context: Context, maxAgeMs: Long = 10L * 60L * 1000L) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        for (name in listOf("ext_apks", "dl_tmp")) {
+            val dir = File(context.cacheDir, name)
+            if (!dir.exists()) continue
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.lastModified() < cutoff) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
     fun clearAll(context: Context) {
         coverMemCache.evictAll()
         dirCache.clear()
         ReaderMemoryCache.clear()
         PageListCache.clearAll(context)
         BrowseCache.clearAll(context)
-        runCatching {
-            File(context.cacheDir, "img_cache").deleteRecursively()
-        }
+        runCatching { File(context.cacheDir, "img_cache").deleteRecursively() }
+        runCatching { File(context.cacheDir, "ext_apks").deleteRecursively() }
+        runCatching { File(context.cacheDir, "dl_tmp").deleteRecursively() }
     }
 
     private fun trimBucket(context: Context, bucket: String) {

@@ -48,6 +48,33 @@ class MangaDetailActivity : AppCompatActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val prewarmExecutor = Executors.newSingleThreadExecutor()
     private var openStartMs: Long = 0L
+    private val downloadListener: (DownloadStatus) -> Unit = { st ->
+        if (st.mangaKey == ProgressStore.normalizeId(mangaTitle)) {
+            when {
+                st.batchFinished -> refreshChapterUi()
+                st.completedChapter -> {
+                    if (st.remaining > 0) {
+                        statusText = "Downloading (${st.remaining} left)..."
+                        adapter.notifyItemChanged(0)
+                    }
+                    adapter.notifyDataSetChanged()
+                }
+                st.deletedChapter -> {
+                    adapter.notifyDataSetChanged()
+                    if (selectedChapterUrls.isNotEmpty()) updateSelectionUi()
+                }
+                st.error != null -> {
+                    statusText = "Download failed: ${st.error}"
+                    adapter.notifyItemChanged(0)
+                }
+                else -> {
+                    val leftNote = if (st.remaining > 1) " (${st.remaining} left)" else ""
+                    statusText = "Downloading ${st.chapterName}: ${st.donePages}/${st.totalPages}$leftNote"
+                    adapter.notifyItemChanged(0)
+                }
+            }
+        }
+    }
 
     private lateinit var adapter: ChapterAdapter
     private lateinit var tvDetailBarTitle: TextView
@@ -121,6 +148,7 @@ class MangaDetailActivity : AppCompatActivity() {
 
         tvDetailBarTitle = findViewById(R.id.tvDetailBarTitle)
         tvDetailBarTitle.text = mangaTitle
+        ChapterDownloader.addListener(downloadListener)
         swipeRefreshDetail = findViewById(R.id.swipeRefreshDetail)
         swipeRefreshDetail.setProgressBackgroundColorSchemeColor(0xFF141417.toInt())
         swipeRefreshDetail.setColorSchemeColors(0xFFFAFAFA.toInt())
@@ -242,6 +270,12 @@ class MangaDetailActivity : AppCompatActivity() {
                 swipeRefreshDetail.isRefreshing = true
                 loadChapters(silentRefresh = false)
             })
+            if (ChapterDownloader.isDownloading(mangaTitle)) {
+                actions.add(SheetAction("Cancel downloads", destructive = true) {
+                    ChapterDownloader.cancelForManga(mangaTitle)
+                    refreshChapterUi()
+                })
+            }
             UiSheet.showActionSheet(this, mangaTitle, actions)
         }
         updateDetailBottomBar()
@@ -259,7 +293,9 @@ class MangaDetailActivity : AppCompatActivity() {
                     openChapter(ch, idx)
                 }
             },
-            onLongClick = { ch, idx -> onChapterLongPress(ch, idx) }
+            onLongClick = { ch, idx -> onChapterLongPress(ch, idx) },
+            onPrefetch = { ch -> prewarmChapter(ch) },
+            isSelectionMode = { selectedChapterUrls.isNotEmpty() }
         )
         rv.setHasFixedSize(true)
         rv.itemAnimator = null
@@ -451,6 +487,11 @@ class MangaDetailActivity : AppCompatActivity() {
             updateDetailBottomBar()
             adapter.notifyItemChanged(0)
         }
+        ChapterDownloader.activeStatusFor(mangaTitle)?.let { st ->
+            val leftNote = if (st.remaining > 1) " (${st.remaining} left)" else ""
+            statusText = "Downloading ${st.chapterName}: ${st.donePages}/${st.totalPages}$leftNote"
+            adapter.notifyItemChanged(0)
+        }
     }
 
     private fun isChapterRead(ch: SChapter): Boolean =
@@ -543,9 +584,28 @@ class MangaDetailActivity : AppCompatActivity() {
                     if (!silentRefresh) {
                         var err = chaptersRes.exceptionOrNull()
                         if (err is InvocationTargetException && err.targetException != null) err = err.targetException
-                        statusText = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
-                        showRetry = true
-                        adapter.notifyItemChanged(0)
+                        if (loadedChapters.isEmpty()) {
+                            executor.execute {
+                                val offlineChapters = ChapterDownloader.listDownloadedChapters(applicationContext, mangaTitle)
+                                runOnUiThread {
+                                    if (offlineChapters.isNotEmpty() && loadedChapters.isEmpty()) {
+                                        loadedChapters = offlineChapters
+                                        statusText = "Offline · ${offlineChapters.size} downloaded chapter(s)"
+                                        showRetry = true
+                                        adapter.submit(displayedChapters())
+                                        updateDetailBottomBar()
+                                    } else {
+                                        statusText = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                                        showRetry = true
+                                        adapter.notifyItemChanged(0)
+                                    }
+                                }
+                            }
+                        } else {
+                            statusText = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                            showRetry = true
+                            adapter.notifyItemChanged(0)
+                        }
                     }
                     return@runOnUiThread
                 }
@@ -752,22 +812,11 @@ class MangaDetailActivity : AppCompatActivity() {
             Toast.makeText(this, "Selected chapters already downloaded", Toast.LENGTH_SHORT).show()
             return
         }
-        Toast.makeText(this, "Downloading ${targets.size} chapter(s)...", Toast.LENGTH_SHORT).show()
-        executor.execute {
-            var okCount = 0
-            targets.forEachIndexed { idx, ch ->
-                val res = ChapterDownloader.download(this, httpSrc, mangaTitle, ch) { done, pages ->
-                    runOnUiThread {
-                        statusText = "Downloading ${idx + 1}/${targets.size}: ${ch.name} ($done/$pages)"
-                        adapter.notifyItemChanged(0)
-                    }
-                }
-                if (res.isSuccess) okCount++
-            }
-            runOnUiThread {
-                refreshChapterUi()
-                Toast.makeText(this, "Downloaded $okCount/${targets.size} chapter(s)", Toast.LENGTH_SHORT).show()
-            }
+        val queued = ChapterDownloader.enqueue(applicationContext, httpSrc, mangaTitle, targets)
+        if (queued > 0) {
+            Toast.makeText(this, "Queued $queued chapter(s) for download", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Already downloading", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -805,6 +854,22 @@ class MangaDetailActivity : AppCompatActivity() {
             lastSelectedPos = (disp.take(3).size - 1).coerceAtLeast(0)
             updateSelectionUi()
         }
+    }
+
+    private fun prewarmChapter(ch: SChapter) {
+        if (ChapterDownloader.isDownloaded(this, mangaTitle, ch.name)) return
+        val appCtx = applicationContext
+        val srcId = sourceId
+        val srcName = sourceName
+        val title = mangaTitle
+        val currentSource = source as? HttpSource
+        ChapterPrefetcher.prewarmChapterPages(
+            context = appCtx,
+            sourceProvider = { currentSource ?: ExtensionHost.getHttpSource(srcId, appCtx, srcName) },
+            sourceId = srcId,
+            mangaTitle = title,
+            chapter = ch
+        )
     }
 
     private fun openChapter(ch: SChapter, idx: Int, autoShowHud: Boolean = false) {
@@ -921,24 +986,12 @@ class MangaDetailActivity : AppCompatActivity() {
                             if (httpSrc == null) {
                                 Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(this, "Downloading ${ch.name}...", Toast.LENGTH_SHORT).show()
-                                executor.execute {
-                                    val res = ChapterDownloader.download(this, httpSrc, mangaTitle, ch) { done, total ->
-                                        runOnUiThread {
-                                            statusText = "Downloading ${ch.name}: $done/$total"
-                                            adapter.notifyItemChanged(0)
-                                        }
-                                    }
-                                    runOnUiThread {
-                                        if (res.isSuccess) {
-                                            Toast.makeText(this, "Saved offline: ${ch.name}", Toast.LENGTH_SHORT).show()
-                                            refreshChapterUi()
-                                        } else {
-                                            statusText = "Download failed: ${res.exceptionOrNull()?.message.orEmpty()}"
-                                            adapter.notifyItemChanged(0)
-                                        }
-                                    }
-                                }
+                                val queued = ChapterDownloader.enqueue(applicationContext, httpSrc, mangaTitle, listOf(ch))
+                                Toast.makeText(
+                                    this,
+                                    if (queued > 0) "Downloading ${ch.name}..." else "Already downloading ${ch.name}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
                     }
@@ -948,6 +1001,7 @@ class MangaDetailActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        ChapterDownloader.removeListener(downloadListener)
         executor.shutdownNow()
         prewarmExecutor.shutdownNow()
         super.onDestroy()
@@ -959,7 +1013,9 @@ class MangaDetailActivity : AppCompatActivity() {
         private val isRead: (SChapter) -> Boolean,
         private val isSelected: (SChapter) -> Boolean,
         private val onClick: (SChapter, Int) -> Unit,
-        private val onLongClick: (SChapter, Int) -> Unit
+        private val onLongClick: (SChapter, Int) -> Unit,
+        private val onPrefetch: (SChapter) -> Unit,
+        private val isSelectionMode: () -> Boolean
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         companion object {
@@ -1024,8 +1080,9 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (selected) append("✓ ")
                 else if (!read) append("● ")
                 append(item.name.replace(TRAILING_ZERO_REGEX, "$1"))
-                if (downloaded) append("  ↓")
             }
+            chHolder.downloadedIcon.visibility = if (downloaded) View.VISIBLE else View.GONE
+            chHolder.downloadedIcon.alpha = if (!read || selected) 1.0f else 0.55f
             if (selected) {
                 chHolder.title.text = labelText
                 chHolder.title.setTextColor(0xFFFFFFFF.toInt())
@@ -1065,6 +1122,14 @@ class MangaDetailActivity : AppCompatActivity() {
                 onLongClick(item, chPos)
                 true
             }
+            if (isSelectionMode()) {
+                ChapterPrefetcher.cancelPending(chHolder.itemView)
+                chHolder.itemView.setOnTouchListener(null)
+            } else {
+                ChapterPrefetcher.attachTouchPrefetch(chHolder.itemView) {
+                    onPrefetch(item)
+                }
+            }
         }
 
         class HeaderVH(view: View) : RecyclerView.ViewHolder(view) {
@@ -1083,6 +1148,7 @@ class MangaDetailActivity : AppCompatActivity() {
         class ChapterVH(view: View) : RecyclerView.ViewHolder(view) {
             val title: TextView = view.findViewById(R.id.tvItemTitle)
             val meta: TextView = view.findViewById(R.id.tvItemMeta)
+            val downloadedIcon: ImageView = view.findViewById(R.id.ivItemDownloaded)
         }
     }
 }

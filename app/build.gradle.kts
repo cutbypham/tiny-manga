@@ -11,8 +11,12 @@ android {
         applicationId = "com.cutbypham.tinymanga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "0.20.22"
+        versionCode = 75
+        versionName = "0.20.37"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
@@ -76,4 +80,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
 }

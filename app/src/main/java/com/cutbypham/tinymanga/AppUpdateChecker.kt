@@ -160,6 +160,7 @@ object AppUpdateChecker {
     }
 
     fun downloadApk(context: Context, info: AppReleaseInfo): Result<File> = runCatching {
+        ImageCache.cleanupTempApks(context)
         val url = info.apkUrl ?: error("No APK asset attached to ${info.tagName}")
         val outDir = File(context.cacheDir, "ext_apks").apply { mkdirs() }
         val fileName = info.apkName?.ifBlank { null } ?: "tiny-manga-${info.tagName}.apk"

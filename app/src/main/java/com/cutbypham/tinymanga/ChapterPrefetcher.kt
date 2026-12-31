@@ -1,12 +1,16 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.online.HttpSource
 import java.util.WeakHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +27,59 @@ object ChapterPrefetcher {
     private val executor = Executors.newFixedThreadPool(2, AppThreads.factory("tm-prefetch"))
     private val inFlight = ConcurrentHashMap<String, CompletableFuture<Result<ChapterFetchResult>>>()
     private val pendingByView = WeakHashMap<View, Runnable>()
+    private val pagePrewarmExecutor = Executors.newFixedThreadPool(
+        2,
+        AppThreads.factory("tm-page-prewarm", Process.THREAD_PRIORITY_BACKGROUND)
+    )
+    private val inFlightPagePrewarms = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Touch-down prewarm for opening a chapter: resolves the page list and pulls the
+     * first pages into ImageCache so ReaderActivity only has to decode them.
+     */
+    fun prewarmChapterPages(
+        context: Context,
+        sourceProvider: () -> HttpSource?,
+        sourceId: Long,
+        mangaTitle: String,
+        chapter: SChapter,
+        pages: IntArray = intArrayOf(0, 1)
+    ) {
+        if (sourceId == -1L || chapter.url.isBlank()) return
+        val key = "$sourceId|${chapter.url}"
+        if (!inFlightPagePrewarms.add(key)) return
+        val appCtx = context.applicationContext
+        val t0 = SystemClock.elapsedRealtime()
+        pagePrewarmExecutor.execute {
+            try {
+                val httpSrc = sourceProvider() ?: ExtensionHost.getHttpSource(sourceId, appCtx)
+                if (httpSrc == null) return@execute
+                val comic = OnlineComicSource(
+                    appContext = appCtx,
+                    source = httpSrc,
+                    title = mangaTitle,
+                    chapterUrl = chapter.url,
+                    chapterName = chapter.name,
+                    chapterMemoJson = chapter.memo?.toString()
+                )
+                try {
+                    for (idx in pages) {
+                        if (idx in 0 until comic.pageCount) comic.prefetch(idx)
+                    }
+                } finally {
+                    comic.close()
+                }
+                Log.i(
+                    "TinyMangaPerf",
+                    "ChapterPagePrewarm: ${chapter.name} ${SystemClock.elapsedRealtime() - t0}ms (${pages.size} pages, pageListCached=${comic.pageListFromCache})"
+                )
+            } catch (_: Throwable) {
+                // Prewarm is best-effort; the reader still loads normally.
+            } finally {
+                inFlightPagePrewarms.remove(key)
+            }
+        }
+    }
 
     private fun keyOf(sourceId: Long, mangaUrl: String): String = "$sourceId|$mangaUrl"
 

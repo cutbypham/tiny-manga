@@ -33,6 +33,9 @@ object BackupManager {
     private const val AUTO_PREFIX = "tiny-manga_auto_"
     private const val MAX_AUTO_BACKUPS = 5
     const val AUTO_BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    const val HOMEWORK_CATEGORY_NAME = "__tiny_homework__"
+    const val HOMEWORK_CATEGORY_ORDER = 9999L
+    const val FIELD_HIDDEN_EXT_PKGS = 199
 
     private val fileFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm", Locale.ENGLISH)
         .withZone(ZoneId.systemDefault())
@@ -154,9 +157,10 @@ object BackupManager {
     }
 
     private fun buildBackup(context: Context): Pair<ByteArray, ExportSummary> {
-        val library = LibraryStore.loadAll(context)
-        val history = ProgressStore.loadAll(context)
+        val library = LibraryStore.loadAllRaw(context)
+        val history = ProgressStore.loadAllRaw(context)
         val repos = ExtensionRepoClient.getRepos(context)
+        val hiddenExtPkgs = ProfileManager.getHiddenExtensionPkgs(context)
 
         val allIds = (library.keys + history.keys).toSortedSet()
         val sources = linkedMapOf<Long, String>()
@@ -164,10 +168,12 @@ object BackupManager {
         val rootOut = ByteArrayOutputStream()
         var libCount = 0
         var histCount = 0
+        var hasHomework = false
 
-        for (id in allIds) {
-            val lib = library[id]
-            val prog = history[id]
+        for (rawKey in allIds) {
+            val lib = library[rawKey]
+            val prog = history[rawKey]
+            val isHidden = lib?.hidden == true || prog?.hidden == true || rawKey.startsWith("hw:")
             val sourceId = lib?.sourceId ?: prog?.sourceId ?: -1L
             val sourceName = lib?.sourceName?.ifBlank { null } ?: prog?.sourceName.orEmpty()
             val mangaUrl = lib?.mangaUrl?.ifBlank { null } ?: prog?.mangaUrl.orEmpty()
@@ -184,6 +190,10 @@ object BackupManager {
             if (mangaUrl.isNotBlank()) writeStringField(mangaOut, 2, mangaUrl)
             writeStringField(mangaOut, 3, title)
             if (thumb.isNotBlank()) writeStringField(mangaOut, 13, thumb)
+            if (isHidden) {
+                hasHomework = true
+                writeVarintField(mangaOut, 17, HOMEWORK_CATEGORY_ORDER)
+            }
 
             val readUrls = lib?.readChapterUrls ?: emptySet()
             val readKeys = lib?.readChapterKeys ?: emptySet()
@@ -236,6 +246,13 @@ object BackupManager {
             writeBytesField(rootOut, 1, mangaOut.toByteArray())
         }
 
+        if (hasHomework) {
+            val catOut = ByteArrayOutputStream()
+            writeStringField(catOut, 1, HOMEWORK_CATEGORY_NAME)
+            writeVarintField(catOut, 2, HOMEWORK_CATEGORY_ORDER)
+            writeBytesField(rootOut, 2, catOut.toByteArray())
+        }
+
         for ((sId, sName) in sources) {
             val sOut = ByteArrayOutputStream()
             writeStringField(sOut, 1, sName)
@@ -247,6 +264,10 @@ object BackupManager {
             val rOut = ByteArrayOutputStream()
             writeStringField(rOut, 1, repoUrl)
             writeBytesField(rootOut, 106, rOut.toByteArray())
+        }
+
+        for (pkg in hiddenExtPkgs.sorted()) {
+            writeStringField(rootOut, FIELD_HIDDEN_EXT_PKGS, pkg)
         }
 
         val gzOut = ByteArrayOutputStream()

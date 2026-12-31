@@ -183,18 +183,6 @@
             android:paddingHorizontal="10dp"
             android:paddingBottom="8dp">
 
-            <ImageButton
-                android:id="@+id/btnBrowseBack"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_icon_btn"
-                android:contentDescription="Back"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_back"
-                android:tint="#FFE3E2E6" />
-
             <EditText
                 android:id="@+id/etBrowseSearch"
                 android:layout_width="0dp"

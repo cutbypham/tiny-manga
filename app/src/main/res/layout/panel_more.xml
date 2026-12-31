@@ -177,6 +177,63 @@
             android:layout_marginBottom="4dp"
             android:fontFamily="monospace"
             android:letterSpacing="0.14"
+            android:text="DOWNLOADS"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvDownloadsStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="downloads/ · 0.0 MB (0 chapters)"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnToggleAutoDeleteDl"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="AUTO-DELETE AFTER READING: OFF"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnClearReadDownloads"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="CLEAR READ DOWNLOADS"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11.5sp" />
+
+        <Button
+            android:id="@+id/btnClearAllDownloads"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="CLEAR ALL DOWNLOADS"
+            android:textAllCaps="true"
+            android:textColor="#FFF87171"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
             android:text="CACHE"
             android:textColor="#FFA1A1AA"
             android:textSize="10.5sp"
@@ -208,8 +265,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
+            android:clickable="true"
+            android:focusable="true"
             android:fontFamily="monospace"
             android:gravity="center"
+            android:paddingVertical="14dp"
             android:text="TINY-MANGA"
             android:textColor="#FF3F3F46"
             android:textSize="10sp" />

@@ -31,6 +31,15 @@ class ZoomableImageView @JvmOverloads constructor(
     private var verticalMode: Boolean = true
     var allowItemZoom: Boolean = true
     var placeholderLabel: String? = null
+    var loadFailed: Boolean = false
+        private set
+
+    fun setLoadFailed(failed: Boolean) {
+        if (loadFailed != failed) {
+            loadFailed = failed
+            invalidate()
+        }
+    }
 
     val isZoomed: Boolean
         get() = currentScale > 1.01f
@@ -115,6 +124,7 @@ class ZoomableImageView @JvmOverloads constructor(
         if (singleTile === bitmap && page == null && tileSrcW == srcW && tileSrcH == srcH && verticalMode == vertical) {
             return
         }
+        if (bitmap != null) loadFailed = false
         page = null
         singleTile = bitmap
         tileSrcW = srcW
@@ -138,6 +148,7 @@ class ZoomableImageView @JvmOverloads constructor(
 
     fun setPage(newPage: DecodedPage?, vertical: Boolean) {
         if (page === newPage && singleTile == null && verticalMode == vertical) return
+        if (newPage != null) loadFailed = false
         singleTile = null
         tileSrcW = 0
         tileSrcH = 0
@@ -235,10 +246,23 @@ class ZoomableImageView @JvmOverloads constructor(
 
         val p = page
         if (p == null) {
-            val label = placeholderLabel
-            if (!label.isNullOrBlank() && width > 0 && height > 0) {
-                val y = height / 2f - (placeholderPaint.descent() + placeholderPaint.ascent()) / 2f
-                canvas.drawText(label, width / 2f, y, placeholderPaint)
+            if (width > 0 && height > 0) {
+                if (loadFailed) {
+                    val label = placeholderLabel?.takeIf { it.isNotBlank() }?.let { "PAGE $it FAILED" } ?: "PAGE FAILED"
+                    val centerY = height / 2f
+                    val oldColor = placeholderPaint.color
+                    placeholderPaint.color = 0xFFA1A1AA.toInt()
+                    canvas.drawText(label, width / 2f, centerY - 6f * resources.displayMetrics.density, placeholderPaint)
+                    placeholderPaint.color = 0xFFFAFAFA.toInt()
+                    canvas.drawText("TAP TO RETRY", width / 2f, centerY + 14f * resources.displayMetrics.density, placeholderPaint)
+                    placeholderPaint.color = oldColor
+                } else {
+                    val label = placeholderLabel
+                    if (!label.isNullOrBlank()) {
+                        val y = height / 2f - (placeholderPaint.descent() + placeholderPaint.ascent()) / 2f
+                        canvas.drawText(label, width / 2f, y, placeholderPaint)
+                    }
+                }
             }
             return
         }

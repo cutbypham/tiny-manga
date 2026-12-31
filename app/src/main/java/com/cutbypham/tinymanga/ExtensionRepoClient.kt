@@ -387,6 +387,7 @@ object ExtensionRepoClient {
         raw.removePrefix("Tachiyomi: ").removePrefix("Mihon: ").trim()
 
     fun downloadApk(context: Context, item: RepoExtensionItem): Result<File> = runCatching {
+        ImageCache.cleanupTempApks(context)
         val req = Request.Builder()
             .url(item.apkUrl)
             .header("User-Agent", NetworkHelper.default.defaultUserAgent)

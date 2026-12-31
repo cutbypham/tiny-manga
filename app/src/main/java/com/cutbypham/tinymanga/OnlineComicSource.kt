@@ -9,7 +9,10 @@ import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -23,21 +26,89 @@ class OnlineComicSource(
     override val title: String,
     private val chapterUrl: String,
     val chapterName: String,
-    chapterMemoJson: String? = null
+    private val chapterMemoJson: String? = null
 ) : ComicSource {
 
+    private data class PageListLoadResult(val pages: List<Page>, val fromCache: Boolean)
+
+    companion object {
+        private val inFlightPageLists = ConcurrentHashMap<String, CompletableFuture<PageListLoadResult>>()
+
+        private fun loadOrFetchPageList(
+            appContext: Context,
+            source: HttpSource,
+            chapterUrl: String,
+            chapterName: String,
+            chapterMemoJson: String?
+        ): PageListLoadResult {
+            val cached = PageListCache.load(appContext, source.id, chapterUrl)
+            if (cached != null && cached.isNotEmpty()) {
+                return PageListLoadResult(cached, true)
+            }
+            val key = "${source.id}|$chapterUrl"
+            val created = CompletableFuture<PageListLoadResult>()
+            val existing = inFlightPageLists.putIfAbsent(key, created)
+            if (existing != null) {
+                return try {
+                    existing.get(56, TimeUnit.SECONDS)
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+            try {
+                val chapter = SChapter.create().apply {
+                    url = chapterUrl
+                    name = chapterName
+                    if (!chapterMemoJson.isNullOrBlank()) {
+                        memo = runCatching {
+                            kotlinx.serialization.json.Json.parseToJsonElement(chapterMemoJson)
+                                as? kotlinx.serialization.json.JsonObject
+                        }.getOrNull()
+                    }
+                }
+                val pages = runBlocking {
+                    withTimeout(55_000L) {
+                        source.getPageList(chapter)
+                    }
+                }
+                if (pages.isNotEmpty()) {
+                    PageListCache.save(appContext, source.id, chapterUrl, pages)
+                }
+                val result = PageListLoadResult(pages, false)
+                created.complete(result)
+                return result
+            } catch (t: Throwable) {
+                created.completeExceptionally(t)
+                throw t
+            } finally {
+                inFlightPageLists.remove(key, created)
+            }
+        }
+    }
+
     val chapterKey: String = chapterUrl
-    private val pages: List<Page>
+    @Volatile private var pages: List<Page>
     private val pageLocks = ConcurrentHashMap<Int, Any>()
     private val pageListDirty = AtomicBoolean(false)
+    private val refreshedPageList = AtomicBoolean(false)
+    private val pageListRefreshLock = Any()
     val pageListFromCache: Boolean
 
     init {
-        val cached = PageListCache.load(appContext, source.id, chapterUrl)
-        if (cached != null && cached.isNotEmpty()) {
-            pages = cached
-            pageListFromCache = true
-        } else {
+        val loaded = loadOrFetchPageList(appContext, source, chapterUrl, chapterName, chapterMemoJson)
+        pages = loaded.pages
+        pageListFromCache = loaded.fromCache
+    }
+
+    override val pageCount: Int
+        get() = pages.size
+
+    override val hasFileCache: Boolean = true
+
+    private fun refreshPageListOnce(): Boolean {
+        if (!pageListFromCache || !refreshedPageList.compareAndSet(false, true)) return false
+        synchronized(pageListRefreshLock) {
+            PageListCache.remove(appContext, source.id, chapterUrl)
             val chapter = SChapter.create().apply {
                 url = chapterUrl
                 name = chapterName
@@ -48,29 +119,49 @@ class OnlineComicSource(
                     }.getOrNull()
                 }
             }
-            pages = runBlocking {
-                withTimeout(25_000L) {
-                    source.getPageList(chapter)
+            val fresh = runCatching {
+                runBlocking {
+                    withTimeout(55_000L) {
+                        source.getPageList(chapter)
+                    }
                 }
+            }.getOrNull() ?: return false
+            if (fresh.isNotEmpty()) {
+                pages = fresh
+                PageListCache.save(appContext, source.id, chapterUrl, fresh)
+                return true
             }
-            pageListFromCache = false
-            if (pages.isNotEmpty()) {
-                PageListCache.save(appContext, source.id, chapterUrl, pages)
-            }
+            return false
         }
     }
 
-    override val pageCount: Int
-        get() = pages.size
+    fun prepareRetry(index: Int) {
+        val page = pages.getOrNull(index)
+        page?.imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageCache.delete(appContext, "pages", url)
+        }
+        if (page != null && page.url.isNotBlank()) {
+            page.imageUrl = null
+        }
+        refreshPageListOnce()
+    }
 
-    private fun ensureCachedFile(index: Int): File? {
+    private fun ensureCachedFile(
+        index: Int,
+        forceNetwork: Boolean = false,
+        allowPageListRefresh: Boolean = true
+    ): File? {
         val page = pages.getOrNull(index) ?: return null
         val lock = pageLocks.computeIfAbsent(index) { Any() }
         synchronized(lock) {
+            if (forceNetwork && !page.imageUrl.isNullOrBlank()) {
+                ImageCache.delete(appContext, "pages", page.imageUrl!!)
+                if (page.url.isNotBlank()) page.imageUrl = null
+            }
             if (page.imageUrl.isNullOrBlank()) {
                 page.imageUrl = runCatching {
                     runBlocking {
-                        withTimeout(25_000L) {
+                        withTimeout(55_000L) {
                             source.getImageUrl(page)
                         }
                     }
@@ -80,19 +171,40 @@ class OnlineComicSource(
                     pageListDirty.set(false)
                 }
             }
-            val imageUrl = page.imageUrl?.takeIf { it.isNotBlank() } ?: return null
-            ImageCache.getFile(appContext, "pages", imageUrl)?.let { return it }
-            val bytes = runCatching {
-                runBlocking {
-                    withTimeout(25_000L) {
-                        source.getImage(page).use { resp ->
-                            if (!resp.isSuccessful) null else resp.body?.bytes()
-                        }
+            val imageUrl = page.imageUrl?.takeIf { it.isNotBlank() }
+            if (imageUrl == null) {
+                return if (allowPageListRefresh && refreshPageListOnce()) {
+                    ensureCachedFile(index, forceNetwork = true, allowPageListRefresh = false)
+                } else null
+            }
+            synchronized(ImageCache.fetchLock(imageUrl)) {
+                if (!forceNetwork) {
+                    ImageCache.getFile(appContext, "pages", imageUrl)?.let { cachedFile ->
+                        if (PageDecoder.isValidImageFile(cachedFile)) return cachedFile
+                        ImageCache.delete(appContext, "pages", imageUrl)
                     }
                 }
-            }.getOrNull() ?: return null
-            ImageCache.putBytes(appContext, "pages", imageUrl, bytes)
-            return ImageCache.getFile(appContext, "pages", imageUrl)
+                var httpCode = 0
+                val bytes = runCatching {
+                    runBlocking {
+                        withTimeout(55_000L) {
+                            source.getImage(page).use { resp ->
+                                httpCode = resp.code
+                                if (!resp.isSuccessful) null else resp.body?.bytes()
+                            }
+                        }
+                    }
+                }.getOrNull()
+                val validImage = bytes != null && PageDecoder.readBounds(bytes) != null
+                if (!validImage) {
+                    if (allowPageListRefresh && (httpCode in listOf(0, 403, 404, 410) || bytes != null) && refreshPageListOnce()) {
+                        return ensureCachedFile(index, forceNetwork = true, allowPageListRefresh = false)
+                    }
+                    return null
+                }
+                ImageCache.putBytes(appContext, "pages", imageUrl, bytes!!)
+                return ImageCache.getFile(appContext, "pages", imageUrl)
+            }
         }
     }
 

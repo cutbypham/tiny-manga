@@ -14,7 +14,16 @@ class NetworkHelper(val context: Context? = null) {
     val cookieJar: AndroidCookieJar by lazy { AndroidCookieJar() }
 
     val defaultUserAgent: String
-        get() = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        get() {
+            cachedUserAgent?.let { return it }
+            val ctx = context ?: appContextRef
+            val resolved = if (ctx != null) {
+                runCatching { android.webkit.WebSettings.getDefaultUserAgent(ctx) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            } else null
+            return (resolved ?: FALLBACK_USER_AGENT).also { cachedUserAgent = it }
+        }
 
     val defaultUserAgentProvider: () -> String
         get() = { defaultUserAgent }
@@ -41,20 +50,31 @@ class NetworkHelper(val context: Context? = null) {
             }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(65, TimeUnit.SECONDS)
             .build()
     }
 
     /**
-     * Alias kept for extension API compatibility.
-     * Does NOT perform automatic CAPTCHA or anti-bot bypass.
+     * Alias kept for extension API compatibility. Shares the same client so
+     * Cloudflare challenge handling applies there too.
      */
     @Suppress("unused")
     val cloudflareClient: OkHttpClient
         get() = client
 
     companion object {
-        val default: NetworkHelper by lazy { NetworkHelper() }
+        private const val FALLBACK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        @Volatile private var appContextRef: Context? = null
+        @Volatile private var cachedUserAgent: String? = null
+
+        fun init(context: Context) {
+            appContextRef = context.applicationContext
+        }
+
+        fun appContextOrNull(): Context? = appContextRef
+
+        val default: NetworkHelper by lazy { NetworkHelper(appContextRef) }
         val cookieJar: AndroidCookieJar get() = default.cookieJar
         val client: OkHttpClient get() = default.client
     }

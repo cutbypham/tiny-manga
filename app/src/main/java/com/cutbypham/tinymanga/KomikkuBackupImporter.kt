@@ -28,9 +28,21 @@ object KomikkuBackupImporter {
         val bytes = GZIPInputStream(raw.buffered()).use { it.readBytes() }
         val sources = mutableMapOf<Long, String>()
 
-        // Pass 1: collect BackupSource (field 101) and BackupExtensionRepos (field 106)
+        // Pass 1: collect BackupCategory (field 2), BackupSource (field 101), BackupExtensionRepos (field 106), and hidden extension pkgs (field 199)
+        val homeworkCatOrders = mutableSetOf(BackupManager.HOMEWORK_CATEGORY_ORDER)
+        val hiddenExtPkgs = mutableSetOf<String>()
         parseMessage(bytes, 0, bytes.size) { fn, wt, _, s, e ->
-            if (fn == 101 && wt == 2) {
+            if (fn == 2 && wt == 2) {
+                var catName = ""
+                var catOrder = -1L
+                parseMessage(bytes, s, e) { f2, w2, v2, s2, e2 ->
+                    if (f2 == 1 && w2 == 2) catName = bytes.decodeToString(s2, e2)
+                    if (f2 == 2 && w2 == 0) catOrder = v2
+                }
+                if (catName == BackupManager.HOMEWORK_CATEGORY_NAME && catOrder >= 0L) {
+                    homeworkCatOrders.add(catOrder)
+                }
+            } else if (fn == 101 && wt == 2) {
                 var name = ""
                 var id = -1L
                 parseMessage(bytes, s, e) { f2, w2, v2, s2, e2 ->
@@ -45,7 +57,13 @@ object KomikkuBackupImporter {
                         if (repoUrl.startsWith("http")) ExtensionRepoClient.addRepo(context, repoUrl)
                     }
                 }
+            } else if (fn == BackupManager.FIELD_HIDDEN_EXT_PKGS && wt == 2) {
+                val pkg = bytes.decodeToString(s, e).trim()
+                if (pkg.isNotBlank()) hiddenExtPkgs.add(pkg)
             }
+        }
+        if (hiddenExtPkgs.isNotEmpty()) {
+            ProfileManager.addHiddenExtensionPkgs(context, hiddenExtPkgs)
         }
 
         val nowIso = ProgressStore.nowIso()
@@ -61,6 +79,7 @@ object KomikkuBackupImporter {
                 var title = ""
                 var thumb: String? = null
                 var isFavorite = true // proto3 default in Tachiyomi/Komikku BackupManga
+                var isHidden = false
                 val uniqueChapterKeys = mutableSetOf<String>()
                 val readUniqueKeys = mutableSetOf<String>()
                 val readUrls = mutableSetOf<String>()
@@ -78,6 +97,17 @@ object KomikkuBackupImporter {
                         f2 == 2 && w2 == 2 -> url = bytes.decodeToString(s2, e2)
                         f2 == 3 && w2 == 2 -> title = bytes.decodeToString(s2, e2)
                         f2 == 100 && w2 == 0 -> isFavorite = v2 != 0L
+                        f2 == 17 && w2 == 0 -> {
+                            if (v2 in homeworkCatOrders) isHidden = true
+                        }
+                        f2 == 17 && w2 == 2 -> {
+                            var cp = s2
+                            while (cp < e2) {
+                                val (catVal, nextP) = readVarint(bytes, cp)
+                                if (catVal in homeworkCatOrders) isHidden = true
+                                cp = nextP
+                            }
+                        }
                         (f2 == 9 || f2 == 13) && w2 == 2 -> {
                             val candidate = bytes.decodeToString(s2, e2)
                             if (candidate.startsWith("http")) thumb = candidate
@@ -169,7 +199,8 @@ object KomikkuBackupImporter {
                                 )
                             )
                         }
-                        importedLibrary[id] = LibraryEntry(
+                        val rawLibKey = if (isHidden) "hw:$id" else id
+                        importedLibrary[rawLibKey] = LibraryEntry(
                             id = id,
                             title = title,
                             sourceId = sourceId,
@@ -181,13 +212,14 @@ object KomikkuBackupImporter {
                             readChapterUrls = readUrls,
                             readChapterKeys = readKeys,
                             lastCheckedAt = nowIso,
-                            updatedAt = updatedIso
+                            updatedAt = updatedIso,
+                            hidden = isHidden
                         )
                     }
 
                     if (latestReadMs > 0L && latestChUrl.isNotBlank()) {
                         val chName = chapterNames[latestChUrl] ?: latestChUrl
-                        ProgressStore.save(
+                        ProgressStore.saveRaw(
                             context,
                             ReadingProgress(
                                 id = id,
@@ -201,7 +233,8 @@ object KomikkuBackupImporter {
                                 sourceName = srcName,
                                 mangaUrl = url,
                                 thumbnailUrl = thumb,
-                                chapterUrl = latestChUrl
+                                chapterUrl = latestChUrl,
+                                hidden = isHidden
                             )
                         )
                         histCount++
@@ -210,7 +243,7 @@ object KomikkuBackupImporter {
             }
         }
 
-        LibraryStore.replaceAll(context, importedLibrary)
+        LibraryStore.replaceAllRaw(context, importedLibrary)
         return ImportSummary(importedLibrary.size, histCount, foundSources)
     }
 

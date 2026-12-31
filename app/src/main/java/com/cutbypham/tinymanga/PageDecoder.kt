@@ -3,10 +3,16 @@ package com.cutbypham.tinymanga
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import org.aomedia.avif.android.AvifDecoder
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 data class DecodedPage(
     val tiles: List<Bitmap>,
@@ -39,37 +45,341 @@ object PageDecoder {
     private const val MAX_SINGLE_HEIGHT = 3072
     private const val FALLBACK_MAX_HEIGHT = 4096
     private const val MAX_SINGLE_PASS_PIXELS = 32_000_000L
+    private const val MAX_VALIDATED_FILES = 4096
+
+    private data class FileStamp(val length: Long, val modified: Long)
+    private val validatedFiles = ConcurrentHashMap<String, FileStamp>()
+
+    /** Memoizes header validation per cached page file so hot paths skip repeated 64KB scans. */
+    fun isValidImageFile(file: File): Boolean {
+        if (!file.exists()) return false
+        val length = file.length()
+        if (length <= 0L) return false
+        val stamp = FileStamp(length, file.lastModified())
+        val path = file.absolutePath
+        if (validatedFiles[path] == stamp) return true
+        val ok = readBounds(file) != null
+        if (ok) {
+            if (validatedFiles.size >= MAX_VALIDATED_FILES) validatedFiles.clear()
+            validatedFiles[path] = stamp
+        }
+        return ok
+    }
+
+    fun invalidateValidatedFile(file: File) {
+        validatedFiles.remove(file.absolutePath)
+    }
 
     private fun isJpegMime(mime: String?): Boolean =
         mime.equals("image/jpeg", ignoreCase = true) || mime.equals("image/jpg", ignoreCase = true)
 
+    private fun isIsoBmff(bytes: ByteArray, len: Int): Boolean =
+        len >= 12 &&
+            bytes[4] == 'f'.code.toByte() &&
+            bytes[5] == 't'.code.toByte() &&
+            bytes[6] == 'y'.code.toByte() &&
+            bytes[7] == 'p'.code.toByte()
+
+    private fun matchesTag(b: ByteArray, limit: Int, off: Int, c0: Char, c1: Char, c2: Char, c3: Char): Boolean =
+        off + 4 <= limit &&
+            b[off] == c0.code.toByte() &&
+            b[off + 1] == c1.code.toByte() &&
+            b[off + 2] == c2.code.toByte() &&
+            b[off + 3] == c3.code.toByte()
+
+    fun isAvifBytes(bytes: ByteArray, len: Int = bytes.size): Boolean {
+        if (!isIsoBmff(bytes, len)) return false
+        val limit = minOf(len, bytes.size)
+        val boxEnd = readBeInt(bytes, 0).coerceIn(12, minOf(limit, 128))
+        if (matchesTag(bytes, limit, 8, 'a', 'v', 'i', 'f') || matchesTag(bytes, limit, 8, 'a', 'v', 'i', 's')) return true
+        var off = 16
+        while (off + 4 <= boxEnd) {
+            if (matchesTag(bytes, limit, off, 'a', 'v', 'i', 'f') || matchesTag(bytes, limit, off, 'a', 'v', 'i', 's')) return true
+            off += 4
+        }
+        return false
+    }
+
+    fun isAvifFile(file: File): Boolean = runCatching {
+        FileInputStream(file).use { input ->
+            val hdr = ByteArray(64)
+            val n = input.read(hdr)
+            n >= 12 && isAvifBytes(hdr, n)
+        }
+    }.getOrDefault(false)
+
+    private fun readBeInt(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 24) or
+            ((b[off + 1].toInt() and 0xFF) shl 16) or
+            ((b[off + 2].toInt() and 0xFF) shl 8) or
+            (b[off + 3].toInt() and 0xFF)
+
+    private fun readIspeBounds(bytes: ByteArray, len: Int = bytes.size): Pair<Int, Int>? {
+        if (!isIsoBmff(bytes, len)) return null
+        val limit = minOf(len - 16, 65536)
+        var bestW = 0
+        var bestH = 0
+        var i = 4
+        while (i <= limit) {
+            if (bytes[i] == 'i'.code.toByte() &&
+                bytes[i + 1] == 's'.code.toByte() &&
+                bytes[i + 2] == 'p'.code.toByte() &&
+                bytes[i + 3] == 'e'.code.toByte()
+            ) {
+                val boxSize = readBeInt(bytes, i - 4)
+                if (boxSize in 20..64 && i + 16 <= len) {
+                    val w = readBeInt(bytes, i + 8)
+                    val h = readBeInt(bytes, i + 12)
+                    if (w in 1..65535 && h in 1..200000) {
+                        if (w.toLong() * h.toLong() > bestW.toLong() * bestH.toLong()) {
+                            bestW = w
+                            bestH = h
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        return if (bestW > 0 && bestH > 0) bestW to bestH else null
+    }
+
+    private fun readIspeBounds(file: File): Pair<Int, Int>? {
+        return runCatching {
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(65536)
+                var total = 0
+                while (total < buf.size) {
+                    val n = input.read(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                readIspeBounds(buf, total)
+            }
+        }.getOrNull()
+    }
+
+    private fun readFileToDirectBuffer(file: File): ByteBuffer? {
+        val lenLong = file.length()
+        if (lenLong <= 0L || lenLong > 64L * 1024L * 1024L) return null
+        val len = lenLong.toInt()
+        return runCatching {
+            val buf = ByteBuffer.allocateDirect(len)
+            FileInputStream(file).channel.use { ch ->
+                while (buf.hasRemaining()) {
+                    val n = ch.read(buf)
+                    if (n <= 0) break
+                }
+            }
+            buf.flip()
+            if (buf.remaining() < 12) null else buf
+        }.getOrNull()
+    }
+
+    private fun bytesToDirectBuffer(bytes: ByteArray): ByteBuffer =
+        ByteBuffer.allocateDirect(bytes.size).apply {
+            put(bytes)
+            flip()
+        }
+
+    private fun decodeAvifDirect(
+        buf: ByteBuffer,
+        index: Int,
+        targetWidth: Int,
+        tag: String,
+        t0: Long
+    ): DecodedPage? {
+        return runCatching {
+            val len = buf.remaining()
+            if (len < 12) return@runCatching null
+            buf.position(0)
+            if (!AvifDecoder.isAvifImage(buf)) return@runCatching null
+            buf.position(0)
+            val info = AvifDecoder.Info()
+            if (!AvifDecoder.getInfo(buf, len, info) || info.width <= 0 || info.height <= 0) {
+                return@runCatching null
+            }
+            var sample = computeSample(info.width, targetWidth)
+            while ((info.width.toLong() / sample) * (info.height.toLong() / sample) > MAX_SINGLE_PASS_PIXELS) {
+                sample *= 2
+            }
+            val outW = (info.width / sample).coerceAtLeast(1)
+            val outH = (info.height / sample).coerceAtLeast(1)
+            val full = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            buf.position(0)
+            var ok = AvifDecoder.decode(buf, len, full)
+            if (!ok) {
+                buf.position(0)
+                ok = AvifDecoder.decode(buf, len, full, 2)
+            }
+            if (!ok) {
+                if (!full.isRecycled) full.recycle()
+                return@runCatching null
+            }
+            if (full.height <= MAX_SINGLE_HEIGHT) {
+                full.prepareToDraw()
+                Log.i(
+                    "TinyMangaDecode",
+                    "Page $index: ${info.width}x${info.height} -> ${full.width}x${full.height} (1 tile, $tag, sample=$sample, ${SystemClock.elapsedRealtime() - t0}ms)"
+                )
+                return@runCatching DecodedPage(listOf(full), full.width, full.height, info.width, info.height, sample)
+            }
+            val outTiles = mutableListOf<Bitmap>()
+            try {
+                var y = 0
+                while (y < full.height) {
+                    val sliceH = TILE_HEIGHT.coerceAtMost(full.height - y)
+                    val slice = Bitmap.createBitmap(full, 0, y, full.width, sliceH)
+                    slice.prepareToDraw()
+                    outTiles.add(slice)
+                    y += sliceH
+                }
+                if (outTiles.isEmpty()) return@runCatching null
+                Log.i(
+                    "TinyMangaDecode",
+                    "Page $index: ${info.width}x${info.height} -> ${full.width}x${full.height} (${outTiles.size} tiles, $tag, sample=$sample, ${SystemClock.elapsedRealtime() - t0}ms)"
+                )
+                DecodedPage(outTiles, full.width, full.height, info.width, info.height, sample)
+            } finally {
+                if (!full.isRecycled) full.recycle()
+            }
+        }.onFailure { err ->
+            Log.w("TinyMangaDecode", "libavif($tag) failed page $index: ${err.javaClass.simpleName}: ${err.message}")
+        }.getOrNull()
+    }
+
+    fun decodeAvifBitmap(
+        bytes: ByteArray,
+        targetWidth: Int,
+        config: Bitmap.Config = Bitmap.Config.ARGB_8888
+    ): Bitmap? {
+        if (!isIsoBmff(bytes, bytes.size)) return null
+        return runCatching {
+            val buf = bytesToDirectBuffer(bytes)
+            val len = buf.remaining()
+            if (len < 12) return@runCatching null
+            buf.position(0)
+            if (!AvifDecoder.isAvifImage(buf)) return@runCatching null
+            buf.position(0)
+            val info = AvifDecoder.Info()
+            if (!AvifDecoder.getInfo(buf, len, info) || info.width <= 0 || info.height <= 0) {
+                return@runCatching null
+            }
+            val decodeTarget = targetWidth.coerceAtLeast(96)
+            var sample = 1
+            while (info.width / (sample * 2) >= decodeTarget) sample *= 2
+            val outW = (info.width / sample).coerceAtLeast(1)
+            val outH = (info.height / sample).coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(outW, outH, config)
+            buf.position(0)
+            var ok = AvifDecoder.decode(buf, len, bmp)
+            if (!ok) {
+                buf.position(0)
+                ok = AvifDecoder.decode(buf, len, bmp, 2)
+            }
+            if (!ok) {
+                if (!bmp.isRecycled) bmp.recycle()
+                return@runCatching null
+            }
+            bmp
+        }.onFailure { err ->
+            Log.w("TinyMangaDecode", "libavif bitmap failed: ${err.javaClass.simpleName}: ${err.message}")
+        }.getOrNull()
+    }
+
+    private fun decodeWithImageDecoder(
+        source: ImageDecoder.Source,
+        index: Int,
+        targetWidth: Int,
+        tag: String,
+        t0: Long
+    ): DecodedPage? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            var srcW = 0
+            var srcH = 0
+            var appliedSample = 1
+            val full = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                srcW = info.size.width
+                srcH = info.size.height
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                var sample = computeSample(srcW, targetWidth)
+                while ((srcW.toLong() / sample) * (srcH.toLong() / sample) > MAX_SINGLE_PASS_PIXELS) {
+                    sample *= 2
+                }
+                appliedSample = sample
+                if (sample > 1) decoder.setTargetSampleSize(sample)
+            }
+            val realSrcW = srcW.coerceAtLeast(full.width)
+            val realSrcH = srcH.coerceAtLeast(full.height)
+            if (full.height <= MAX_SINGLE_HEIGHT) {
+                full.prepareToDraw()
+                Log.i(
+                    "TinyMangaDecode",
+                    "Page $index: ${realSrcW}x${realSrcH} -> ${full.width}x${full.height} (1 tile, $tag, sample=$appliedSample, ${SystemClock.elapsedRealtime() - t0}ms)"
+                )
+                return@runCatching DecodedPage(listOf(full), full.width, full.height, realSrcW, realSrcH, appliedSample)
+            }
+            val outTiles = mutableListOf<Bitmap>()
+            try {
+                var y = 0
+                while (y < full.height) {
+                    val sliceH = TILE_HEIGHT.coerceAtMost(full.height - y)
+                    val slice = Bitmap.createBitmap(full, 0, y, full.width, sliceH)
+                    slice.prepareToDraw()
+                    outTiles.add(slice)
+                    y += sliceH
+                }
+                if (outTiles.isEmpty()) return@runCatching null
+                Log.i(
+                    "TinyMangaDecode",
+                    "Page $index: ${realSrcW}x${realSrcH} -> ${full.width}x${full.height} (${outTiles.size} tiles, $tag, sample=$appliedSample, ${SystemClock.elapsedRealtime() - t0}ms)"
+                )
+                DecodedPage(outTiles, full.width, full.height, realSrcW, realSrcH, appliedSample)
+            } finally {
+                if (!full.isRecycled) full.recycle()
+            }
+        }.onFailure { err ->
+            Log.w("TinyMangaDecode", "ImageDecoder($tag) failed page $index: ${err.javaClass.simpleName}: ${err.message}")
+        }.getOrNull()
+    }
+
     fun readBounds(file: File): Pair<Int, Int>? {
         if (!file.exists() || file.length() == 0L) return null
+        if (isAvifFile(file)) readIspeBounds(file)?.let { return it }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
-        return if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            bounds.outWidth to bounds.outHeight
-        } else null
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            return bounds.outWidth to bounds.outHeight
+        }
+        return readIspeBounds(file)
     }
 
     fun readBounds(bytes: ByteArray): Pair<Int, Int>? {
         if (bytes.isEmpty()) return null
+        if (isIsoBmff(bytes, bytes.size)) readIspeBounds(bytes)?.let { return it }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        return if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            bounds.outWidth to bounds.outHeight
-        } else null
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            return bounds.outWidth to bounds.outHeight
+        }
+        return readIspeBounds(bytes)
     }
 
     fun readBounds(source: ComicSource, index: Int): Pair<Int, Int>? {
         source.getCachedPageFile(index)?.let { file ->
             readBounds(file)?.let { return it }
         }
+        if (source.hasFileCache) return null
         val bytes = runCatching { source.readPageBytes(index) }.getOrNull() ?: return null
         return readBounds(bytes)
     }
 
     fun decode(source: ComicSource, index: Int, targetWidth: Int): DecodedPage? {
+        if (source.hasFileCache) {
+            val file = source.getCachedPageFile(index) ?: return null
+            return decodeFromFile(file, index, targetWidth)
+        }
         source.getCachedPageFile(index)?.let { file ->
             decodeFromFile(file, index, targetWidth)?.let { return it }
         }
@@ -90,11 +400,24 @@ object PageDecoder {
         val t0 = SystemClock.elapsedRealtime()
         if (!file.exists() || file.length() == 0L) return null
 
+        if (isAvifFile(file)) {
+            readFileToDirectBuffer(file)?.let { buf ->
+                decodeAvifDirect(buf, index, targetWidth, "libavif-file", t0)?.let { return it }
+            }
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         val srcWidth = bounds.outWidth
         val srcHeight = bounds.outHeight
-        if (srcWidth <= 0 || srcHeight <= 0) return null
+        if (srcWidth <= 0 || srcHeight <= 0) {
+            readFileToDirectBuffer(file)?.let { buf ->
+                decodeAvifDirect(buf, index, targetWidth, "libavif-file", t0)?.let { return it }
+            }
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decodeWithImageDecoder(ImageDecoder.createSource(file), index, targetWidth, "imagedecoder-file", t0)
+            } else null
+        }
 
         val sample = computeSample(srcWidth, targetWidth)
         val opts = BitmapFactory.Options().apply {
@@ -148,7 +471,16 @@ object PageDecoder {
             inSampleSize = fallbackSample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val bmp = runCatching { BitmapFactory.decodeFile(file.path, fbOpts) }.getOrNull() ?: return null
+        val bmp = runCatching { BitmapFactory.decodeFile(file.path, fbOpts) }.getOrNull()
+        if (bmp == null) {
+            readFileToDirectBuffer(file)?.let { buf ->
+                decodeAvifDirect(buf, index, targetWidth, "libavif-file-fb", t0)?.let { return it }
+            }
+            if (!isAvifFile(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decodeWithImageDecoder(ImageDecoder.createSource(file), index, targetWidth, "imagedecoder-file-fb", t0)?.let { return it }
+            }
+            return null
+        }
         bmp.prepareToDraw()
         Log.i(
             "TinyMangaDecode",
@@ -161,11 +493,22 @@ object PageDecoder {
         val t0 = SystemClock.elapsedRealtime()
         if (bytes.isEmpty()) return null
 
+        if (isAvifBytes(bytes)) {
+            decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes", t0)?.let { return it }
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val srcWidth = bounds.outWidth
         val srcHeight = bounds.outHeight
-        if (srcWidth <= 0 || srcHeight <= 0) return null
+        if (srcWidth <= 0 || srcHeight <= 0) {
+            if (isIsoBmff(bytes, bytes.size)) {
+                decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes", t0)?.let { return it }
+            }
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decodeWithImageDecoder(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), index, targetWidth, "imagedecoder-bytes", t0)
+            } else null
+        }
 
         val sample = computeSample(srcWidth, targetWidth)
         val opts = BitmapFactory.Options().apply {
@@ -216,7 +559,16 @@ object PageDecoder {
             inSampleSize = fallbackSample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fbOpts) }.getOrNull() ?: return null
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fbOpts) }.getOrNull()
+        if (bmp == null) {
+            if (isIsoBmff(bytes, bytes.size)) {
+                decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes-fb", t0)?.let { return it }
+            }
+            if (!isAvifBytes(bytes) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decodeWithImageDecoder(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), index, targetWidth, "imagedecoder-bytes-fb", t0)?.let { return it }
+            }
+            return null
+        }
         bmp.prepareToDraw()
         Log.i(
             "TinyMangaDecode",

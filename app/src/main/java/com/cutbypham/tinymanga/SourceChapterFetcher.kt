@@ -29,24 +29,33 @@ object SourceChapterFetcher {
         "(?:chapter|ch\\.?|ep\\.?|episode)\\s*#?\\s*(\\d+(?:\\.\\d+)?)",
         RegexOption.IGNORE_CASE
     )
+    private val VOL_SEASON_REGEX = Regex(
+        "\\b(?:vol(?:ume)?\\.?|season|part|pt\\.?)\\s*#?\\s*(\\d+)|\\bs(\\d+)\\s*(?:ch|ep|chapter|episode)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
     fun canonicalChapterKey(name: String, chapterNumber: Float = -1f): String {
+        val volMatch = VOL_SEASON_REGEX.find(name)
+        val scope = if (volMatch != null) {
+            val num = volMatch.groupValues[1].ifBlank { volMatch.groupValues[2] }
+            "s$num:"
+        } else ""
         if (chapterNumber >= 0f && !chapterNumber.isNaN()) {
-            return "num:${formatChapterNumber(chapterNumber)}"
+            return "${scope}num:${formatChapterNumber(chapterNumber)}"
         }
         val match = CHAPTER_NUM_REGEX.find(name)
         if (match != null) {
             val parsed = match.groupValues[1].toFloatOrNull()
             if (parsed != null && parsed >= 0f) {
-                return "num:${formatChapterNumber(parsed)}"
+                return "${scope}num:${formatChapterNumber(parsed)}"
             }
         }
-        return "name:${ProgressStore.normalizeId(name)}"
+        return "${scope}name:${ProgressStore.normalizeId(name)}"
     }
 
     private fun formatChapterNumber(value: Float): String {
         return runCatching {
-            BigDecimal.valueOf(value.toDouble()).stripTrailingZeros().toPlainString()
+            BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
         }.getOrElse {
             val s = value.toString()
             if (s.endsWith(".0")) s.dropLast(2) else s
@@ -101,7 +110,7 @@ object SourceChapterFetcher {
             manga.memo = JsonObject(emptyMap())
         }
         val pair: Pair<SManga?, List<SChapter>> = runBlocking {
-            withTimeout(25_000L) {
+            withTimeout(55_000L) {
                 val updateMethod = source.javaClass.methods.firstOrNull {
                     it.name == "getMangaUpdate" && it.parameterTypes.size == 5
                 }
