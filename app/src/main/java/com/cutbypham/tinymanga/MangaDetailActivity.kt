@@ -21,6 +21,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -41,6 +42,7 @@ class MangaDetailActivity : AppCompatActivity() {
         const val EXTRA_MANGA_DESC = "extra_manga_desc"
         const val EXTRA_MANGA_THUMB = "extra_manga_thumb"
         const val EXTRA_MANGA_MEMO = "extra_manga_memo"
+        private val MULTI_NEWLINE_REGEX = Regex("[ \\t]*\\n[ \\t]*\\n+")
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -48,10 +50,15 @@ class MangaDetailActivity : AppCompatActivity() {
     private var openStartMs: Long = 0L
 
     private lateinit var adapter: ChapterAdapter
-    private lateinit var detailNormalBar: LinearLayout
-    private lateinit var detailSelectionBar: LinearLayout
+    private lateinit var tvDetailBarTitle: TextView
+    private lateinit var swipeRefreshDetail: SwipeRefreshLayout
+    private lateinit var detailBottomBar: LinearLayout
+    private lateinit var btnDetailResume: Button
+    private lateinit var btnActionLibrary: ImageButton
+    private lateinit var btnChapterSort: Button
+    private lateinit var btnDetailMenu: ImageButton
+    private lateinit var detailSelectionDock: LinearLayout
     private lateinit var tvSelCount: TextView
-    private lateinit var detailActionBar: LinearLayout
     private lateinit var btnBatchDelete: Button
     private val selectedChapterUrls = linkedSetOf<String>()
     private var lastSelectedPos: Int = -1
@@ -67,6 +74,7 @@ class MangaDetailActivity : AppCompatActivity() {
     private var loadedChapters: List<SChapter> = emptyList()
     private var lastRawCount: Int = 0
     private var descText: String = ""
+    private var genresList: List<String> = emptyList()
     private var statusText: String = ""
     private var showRetry: Boolean = false
     private var coverBitmap: Bitmap? = null
@@ -111,10 +119,19 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (memo == null) memo = JsonObject(emptyMap())
             }
 
-        detailNormalBar = findViewById(R.id.detailNormalBar)
-        detailSelectionBar = findViewById(R.id.detailSelectionBar)
+        tvDetailBarTitle = findViewById(R.id.tvDetailBarTitle)
+        tvDetailBarTitle.text = mangaTitle
+        swipeRefreshDetail = findViewById(R.id.swipeRefreshDetail)
+        swipeRefreshDetail.setProgressBackgroundColorSchemeColor(0xFF141417.toInt())
+        swipeRefreshDetail.setColorSchemeColors(0xFFFAFAFA.toInt())
+        swipeRefreshDetail.setOnRefreshListener { loadChapters(silentRefresh = false) }
+        detailBottomBar = findViewById(R.id.detailBottomBar)
+        btnDetailResume = findViewById(R.id.btnDetailResume)
+        btnActionLibrary = findViewById(R.id.btnActionLibrary)
+        btnChapterSort = findViewById(R.id.btnChapterSort)
+        btnDetailMenu = findViewById(R.id.btnDetailMenu)
+        detailSelectionDock = findViewById(R.id.detailSelectionDock)
         tvSelCount = findViewById(R.id.tvSelCount)
-        detailActionBar = findViewById(R.id.detailActionBar)
         btnBatchDelete = findViewById(R.id.btnBatchDelete)
 
         findViewById<ImageButton>(R.id.btnSelClose).setOnClickListener { clearSelection() }
@@ -159,31 +176,75 @@ class MangaDetailActivity : AppCompatActivity() {
             }
         })
 
-        findViewById<ImageButton>(R.id.btnDetailBack).setOnClickListener { finish() }
-        findViewById<ImageButton>(R.id.btnDetailMarkAllRead).setOnClickListener {
-            if (loadedChapters.isNotEmpty()) {
-                val pairs = loadedChapters.map { it.url to it.name }
-                val nums = loadedChapters.map { it.chapter_number }
-                loadedChapters.forEach {
-                    readUrls.add(it.url)
-                    readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
-                    readKeys.add(ProgressStore.normalizeId(it.name))
-                }
-                LibraryStore.markChaptersRead(
-                    context = this,
-                    seriesId = seriesId,
-                    chapters = pairs,
-                    read = true,
-                    chapterNumbers = nums,
-                    exactKnownChapters = loadedChapters.size,
-                    exactUnreadCount = 0
-                )
-                refreshChapterUi()
-                Toast.makeText(this, "Marked all chapters read", Toast.LENGTH_SHORT).show()
-            }
+        btnDetailResume.setOnClickListener {
+            val target = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
+                ?: return@setOnClickListener
+            openChapter(target, loadedChapters.indexOf(target))
         }
-        findViewById<ImageButton>(R.id.btnDetailWeb).setOnClickListener { openWebView() }
-        findViewById<ImageButton>(R.id.btnDetailRefresh).setOnClickListener { loadChapters(silentRefresh = false) }
+        btnActionLibrary.setOnClickListener {
+            val unreadNow = loadedChapters.count { !isChapterRead(it) }
+            if (LibraryStore.isFavorite(this, seriesId)) {
+                LibraryStore.remove(this, seriesId)
+                Toast.makeText(this, "Removed from Library", Toast.LENGTH_SHORT).show()
+            } else {
+                LibraryStore.upsert(
+                    this,
+                    LibraryEntry(
+                        id = seriesId,
+                        title = mangaTitle,
+                        sourceId = sourceId,
+                        sourceName = sourceName.ifBlank { source?.name.orEmpty() },
+                        mangaUrl = mangaUrl,
+                        thumbnailUrl = thumbUrl,
+                        knownChapters = loadedChapters.size,
+                        unreadCount = unreadNow,
+                        readChapterUrls = readUrls.toSet(),
+                        readChapterKeys = readKeys.toSet(),
+                        lastCheckedAt = ProgressStore.nowIso(),
+                        updatedAt = ProgressStore.nowIso()
+                    )
+                )
+                Toast.makeText(this, "Saved to Library", Toast.LENGTH_SHORT).show()
+            }
+            updateDetailBottomBar()
+        }
+        btnChapterSort.setOnClickListener {
+            sortReversed = !sortReversed
+            adapter.submit(displayedChapters())
+            updateDetailBottomBar()
+        }
+        btnDetailMenu.setOnClickListener {
+            val actions = mutableListOf<SheetAction>()
+            if (loadedChapters.isNotEmpty()) {
+                actions.add(SheetAction("Mark all chapters read") {
+                    val pairs = loadedChapters.map { it.url to it.name }
+                    val nums = loadedChapters.map { it.chapter_number }
+                    loadedChapters.forEach {
+                        readUrls.add(it.url)
+                        readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
+                        readKeys.add(ProgressStore.normalizeId(it.name))
+                    }
+                    LibraryStore.markChaptersRead(
+                        context = this,
+                        seriesId = seriesId,
+                        chapters = pairs,
+                        read = true,
+                        chapterNumbers = nums,
+                        exactKnownChapters = loadedChapters.size,
+                        exactUnreadCount = 0
+                    )
+                    refreshChapterUi()
+                    Toast.makeText(this, "Marked all chapters read", Toast.LENGTH_SHORT).show()
+                })
+            }
+            actions.add(SheetAction("Open in WebView") { openWebView() })
+            actions.add(SheetAction("Refresh chapters") {
+                swipeRefreshDetail.isRefreshing = true
+                loadChapters(silentRefresh = false)
+            })
+            UiSheet.showActionSheet(this, mangaTitle, actions)
+        }
+        updateDetailBottomBar()
 
         val rv = findViewById<RecyclerView>(R.id.rvChapters)
         adapter = ChapterAdapter(
@@ -200,6 +261,9 @@ class MangaDetailActivity : AppCompatActivity() {
             },
             onLongClick = { ch, idx -> onChapterLongPress(ch, idx) }
         )
+        rv.setHasFixedSize(true)
+        rv.itemAnimator = null
+        rv.setItemViewCacheSize(16)
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
 
@@ -211,8 +275,10 @@ class MangaDetailActivity : AppCompatActivity() {
         }
 
         val cached = ChapterCache.load(this, sourceId, mangaUrl)
+        genresList = parseGenres(manga.genre)
         if (cached != null && cached.chapters.isNotEmpty()) {
             if (!cached.description.isNullOrBlank() && descText.isBlank()) descText = cached.description
+            if (cached.genres.isNotEmpty() && genresList.isEmpty()) genresList = cached.genres
             if (!cached.thumbnailUrl.isNullOrBlank() && thumbUrl.isNullOrBlank()) {
                 thumbUrl = cached.thumbnailUrl
                 loadCover()
@@ -271,41 +337,9 @@ class MangaDetailActivity : AppCompatActivity() {
             h.cover.visibility = View.GONE
         }
 
-        val fav = LibraryStore.isFavorite(this, seriesId)
-        val tint = if (fav) 0xFFFAFAFA.toInt() else 0xFF71717A.toInt()
-        h.libIcon.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
-        h.libIcon.setColorFilter(tint)
-        h.libLabel.text = if (fav) "SAVED" else "SAVE"
-        h.libLabel.setTextColor(tint)
-        h.btnLib.setOnClickListener {
-            if (LibraryStore.isFavorite(this, seriesId)) {
-                LibraryStore.remove(this, seriesId)
-                Toast.makeText(this, "Removed from Library", Toast.LENGTH_SHORT).show()
-            } else {
-                LibraryStore.upsert(
-                    this,
-                    LibraryEntry(
-                        id = seriesId,
-                        title = mangaTitle,
-                        sourceId = sourceId,
-                        sourceName = sourceName.ifBlank { source?.name.orEmpty() },
-                        mangaUrl = mangaUrl,
-                        thumbnailUrl = thumbUrl,
-                        knownChapters = loadedChapters.size,
-                        unreadCount = unreadNow,
-                        readChapterUrls = readUrls.toSet(),
-                        readChapterKeys = readKeys.toSet(),
-                        lastCheckedAt = ProgressStore.nowIso(),
-                        updatedAt = ProgressStore.nowIso()
-                    )
-                )
-                Toast.makeText(this, "Saved to Library", Toast.LENGTH_SHORT).show()
-            }
-            adapter.notifyItemChanged(0)
-        }
-
         if (descText.isNotBlank()) {
-            h.desc.text = descText
+            val cleanDesc = descText.replace(MULTI_NEWLINE_REGEX, "\n").trim()
+            h.desc.text = cleanDesc
             h.desc.maxLines = if (descExpanded) Int.MAX_VALUE else 3
             h.desc.visibility = View.VISIBLE
             val toggleDesc = View.OnClickListener {
@@ -324,7 +358,7 @@ class MangaDetailActivity : AppCompatActivity() {
                     val layout = h.desc.layout
                     val ellipsized = layout != null && layout.lineCount > 0 &&
                         layout.getEllipsisCount(layout.lineCount - 1) > 0
-                    h.descToggle.visibility = if (ellipsized || descText.length > 130) View.VISIBLE else View.GONE
+                    h.descToggle.visibility = if (ellipsized || cleanDesc.length > 130) View.VISIBLE else View.GONE
                 }
             }
         } else {
@@ -332,32 +366,68 @@ class MangaDetailActivity : AppCompatActivity() {
             h.descToggle.visibility = View.GONE
         }
 
-        if (loadedChapters.isNotEmpty()) {
-            val nextUnread = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
-            val hasAnyRead = readUrls.isNotEmpty() || readKeys.isNotEmpty()
-            h.btnResume.text = when {
-                !hasAnyRead -> "▶  Start Reading"
-                unreadNow > 0 && nextUnread != null -> "▶  Resume · ${nextUnread.name}"
-                else -> "▶  Re-read Latest"
-            }
-            h.btnResume.visibility = View.VISIBLE
-            h.btnResume.setOnClickListener {
-                val target = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
-                    ?: return@setOnClickListener
-                openChapter(target, loadedChapters.indexOf(target))
+        if (genresList.isNotEmpty()) {
+            h.genreScroll.visibility = View.VISIBLE
+            if (h.genreChips.tag != genresList) {
+                h.genreChips.tag = genresList
+                h.genreChips.removeAllViews()
+                val d = resources.displayMetrics.density
+                genresList.forEach { tag ->
+                    val chip = TextView(this).apply {
+                        text = tag
+                        setBackgroundResource(R.drawable.bg_btn)
+                        setTextColor(0xFFD4D4D8.toInt())
+                        textSize = 10f
+                        typeface = Typeface.MONOSPACE
+                        isSingleLine = true
+                        setPadding((10 * d).toInt(), (5 * d).toInt(), (10 * d).toInt(), (5 * d).toInt())
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = (6 * d).toInt() }
+                        setOnClickListener {
+                            startActivity(Intent(this@MangaDetailActivity, BrowseActivity::class.java).apply {
+                                putExtra(BrowseActivity.EXTRA_SOURCE_ID, sourceId)
+                                putExtra(BrowseActivity.EXTRA_SOURCE_NAME, sourceName)
+                                putExtra(BrowseActivity.EXTRA_INITIAL_GENRE, tag)
+                            })
+                        }
+                    }
+                    h.genreChips.addView(chip)
+                }
             }
         } else {
-            h.btnResume.visibility = View.GONE
+            h.genreScroll.visibility = View.GONE
         }
 
         h.status.text = statusText
         h.btnRetry.visibility = if (showRetry) View.VISIBLE else View.GONE
         h.btnRetry.setOnClickListener { loadChapters(silentRefresh = false) }
-        h.btnSort.text = if (sortReversed) "Oldest" else "Newest"
-        h.btnSort.setOnClickListener {
-            sortReversed = !sortReversed
-            adapter.submit(if (sortReversed) loadedChapters.reversed() else loadedChapters)
-            adapter.notifyItemChanged(0)
+    }
+
+    private fun updateDetailBottomBar() {
+        val fav = LibraryStore.isFavorite(this, seriesId)
+        val tint = if (fav) 0xFFFAFAFA.toInt() else 0xFF71717A.toInt()
+        btnActionLibrary.setImageResource(if (fav) R.drawable.ic_heart_filled else R.drawable.ic_heart_outline)
+        btnActionLibrary.setColorFilter(tint)
+
+        btnChapterSort.text = if (sortReversed) "OLD ↑" else "NEW ↓"
+
+        if (loadedChapters.isNotEmpty()) {
+            val unreadNow = loadedChapters.count { !isChapterRead(it) }
+            val nextUnread = SourceChapterFetcher.pickResumeChapter(loadedChapters) { isChapterRead(it) }
+            val hasAnyRead = readUrls.isNotEmpty() || readKeys.isNotEmpty()
+            btnDetailResume.text = when {
+                !hasAnyRead -> "▶ START"
+                unreadNow > 0 && nextUnread != null -> "▶ ${nextUnread.name}"
+                else -> "▶ RE-READ"
+            }
+            btnDetailResume.isEnabled = true
+            btnDetailResume.alpha = 1.0f
+        } else {
+            btnDetailResume.text = "LOADING..."
+            btnDetailResume.isEnabled = false
+            btnDetailResume.alpha = 0.5f
         }
     }
 
@@ -378,6 +448,7 @@ class MangaDetailActivity : AppCompatActivity() {
         if (loadedChapters.isNotEmpty()) {
             refreshChapterUi()
         } else {
+            updateDetailBottomBar()
             adapter.notifyItemChanged(0)
         }
     }
@@ -393,14 +464,12 @@ class MangaDetailActivity : AppCompatActivity() {
             return
         }
         executor.execute {
-            val httpSrc = (source ?: ExtensionHost.getCachedSource(sourceId, sourceName)) as? HttpSource
-            val bmp = ImageCache.loadCoverBitmap(
-                context = applicationContext,
-                url = coverUrl,
-                targetWidth = 480,
-                client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client,
-                headers = runCatching { httpSrc?.headers }.getOrNull()
-            )
+            val bmp = ImageCache.loadCoverBitmapLazy(applicationContext, coverUrl, 480) {
+                val httpSrc = (source ?: ExtensionHost.getCachedSource(sourceId, sourceName)) as? HttpSource
+                val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                val headers = runCatching { httpSrc?.headers }.getOrNull()
+                client to headers
+            }
             runOnUiThread {
                 if (bmp != null) {
                     coverBitmap = bmp
@@ -447,6 +516,7 @@ class MangaDetailActivity : AppCompatActivity() {
             if (src == null) {
                 runOnUiThread {
                     if (!silentRefresh) {
+                        swipeRefreshDetail.isRefreshing = false
                         statusText = "Source not available."
                         showRetry = false
                         adapter.notifyItemChanged(0)
@@ -454,8 +524,12 @@ class MangaDetailActivity : AppCompatActivity() {
                 }
                 return@execute
             }
-            val chaptersRes = runCatching {
-                SourceChapterFetcher.fetch(src, manga, readUrls.toSet(), readKeys.toSet())
+            val (chaptersRes, joinedPrefetch) = if (!silentRefresh) {
+                ChapterPrefetcher.fetchOrJoin(src, manga, readUrls.toSet(), readKeys.toSet())
+            } else {
+                runCatching {
+                    SourceChapterFetcher.fetch(src, manga, readUrls.toSet(), readKeys.toSet())
+                } to false
             }
             if (chaptersRes.isFailure) {
                 var err = chaptersRes.exceptionOrNull()
@@ -463,6 +537,7 @@ class MangaDetailActivity : AppCompatActivity() {
                 Log.e("TinyMangaBrowse", "Chapters failed for $mangaTitle (url=${manga.url})", err)
             }
             runOnUiThread {
+                if (!silentRefresh) swipeRefreshDetail.isRefreshing = false
                 val res = chaptersRes.getOrNull()
                 if (res == null) {
                     if (!silentRefresh) {
@@ -478,7 +553,13 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (details?.description?.isNotBlank() == true) {
                     descText = details.description.orEmpty()
                 }
-                if (details?.thumbnail_url?.isNotBlank() == true && thumbUrl.isNullOrBlank()) {
+                val fetchedGenres = parseGenres(details?.genre)
+                if (fetchedGenres.isNotEmpty()) {
+                    genresList = fetchedGenres
+                }
+                if (details?.thumbnail_url?.isNotBlank() == true &&
+                    (thumbUrl.isNullOrBlank() || details.thumbnail_url != thumbUrl || coverBitmap == null)
+                ) {
                     thumbUrl = details.thumbnail_url
                     loadCover()
                 }
@@ -495,7 +576,8 @@ class MangaDetailActivity : AppCompatActivity() {
                         rawCount = res.rawCount,
                         description = details?.description ?: descText.ifBlank { null },
                         thumbnailUrl = thumbUrl,
-                        chapters = res.chapters
+                        chapters = res.chapters,
+                        genres = genresList
                     )
                 )
 
@@ -514,7 +596,7 @@ class MangaDetailActivity : AppCompatActivity() {
                 if (!silentRefresh) {
                     Log.i(
                         "TinyMangaPerf",
-                        "DetailReady(network): ${SystemClock.elapsedRealtime() - openStartMs}ms (${loadedChapters.size} ch)"
+                        "DetailReady(network): ${SystemClock.elapsedRealtime() - openStartMs}ms (${loadedChapters.size} ch, joinedPrefetch=$joinedPrefetch)"
                     )
                 }
                 prewarmResumeChapter()
@@ -536,6 +618,19 @@ class MangaDetailActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun parseGenres(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = linkedSetOf<String>()
+        val out = mutableListOf<String>()
+        for (part in raw.split(',')) {
+            val clean = part.trim()
+            if (clean.isNotEmpty() && seen.add(clean.lowercase())) {
+                out.add(clean)
+            }
+        }
+        return out
     }
 
     private fun displayedChapters(): List<SChapter> =
@@ -588,9 +683,9 @@ class MangaDetailActivity : AppCompatActivity() {
     private fun updateSelectionUi() {
         val count = selectedChapterUrls.size
         val selecting = count > 0
-        detailNormalBar.visibility = if (selecting) View.GONE else View.VISIBLE
-        detailSelectionBar.visibility = if (selecting) View.VISIBLE else View.GONE
-        detailActionBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        swipeRefreshDetail.isEnabled = !selecting
+        detailBottomBar.visibility = if (selecting) View.GONE else View.VISIBLE
+        detailSelectionDock.visibility = if (selecting) View.VISIBLE else View.GONE
         if (selecting) {
             tvSelCount.text = "$count SELECTED"
             val anyDownloaded = loadedChapters.any {
@@ -702,6 +797,7 @@ class MangaDetailActivity : AppCompatActivity() {
         showRetry = false
         val disp = displayedChapters()
         adapter.submit(disp)
+        updateDetailBottomBar()
         if (!demoSelectApplied && intent.getBooleanExtra("auto_select_demo", false) && disp.isNotEmpty()) {
             demoSelectApplied = true
             selectedChapterUrls.clear()
@@ -869,10 +965,18 @@ class MangaDetailActivity : AppCompatActivity() {
         companion object {
             private const val TYPE_HEADER = 0
             private const val TYPE_CHAPTER = 1
+            private val TRAILING_ZERO_REGEX = Regex("(\\d+)\\.0\\b")
         }
 
         private var items: List<SChapter> = emptyList()
         private var selectableBgResId: Int = 0
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long =
+            if (position == 0) 0L else items[position - 1].url.hashCode().toLong()
 
         fun submit(newItems: List<SChapter>) {
             items = newItems
@@ -919,7 +1023,7 @@ class MangaDetailActivity : AppCompatActivity() {
             val labelText = buildString {
                 if (selected) append("✓ ")
                 else if (!read) append("● ")
-                append(item.name)
+                append(item.name.replace(TRAILING_ZERO_REGEX, "$1"))
                 if (downloaded) append("  ↓")
             }
             if (selected) {
@@ -968,15 +1072,12 @@ class MangaDetailActivity : AppCompatActivity() {
             val title: TextView = view.findViewById(R.id.tvDetailTitle)
             val source: TextView = view.findViewById(R.id.tvDetailSource)
             val heroMeta: TextView = view.findViewById(R.id.tvDetailHeroMeta)
-            val btnLib: LinearLayout = view.findViewById(R.id.btnActionLibrary)
-            val libIcon: ImageView = view.findViewById(R.id.ivActionLibIcon)
-            val libLabel: TextView = view.findViewById(R.id.tvActionLibLabel)
             val desc: TextView = view.findViewById(R.id.tvDetailDesc)
             val descToggle: TextView = view.findViewById(R.id.tvDetailDescToggle)
-            val btnResume: Button = view.findViewById(R.id.btnDetailResume)
+            val genreScroll: android.widget.HorizontalScrollView = view.findViewById(R.id.detailGenreScroll)
+            val genreChips: LinearLayout = view.findViewById(R.id.detailGenreChips)
             val status: TextView = view.findViewById(R.id.tvDetailStatus)
             val btnRetry: Button = view.findViewById(R.id.btnDetailRetry)
-            val btnSort: Button = view.findViewById(R.id.btnChapterSort)
         }
 
         class ChapterVH(view: View) : RecyclerView.ViewHolder(view) {

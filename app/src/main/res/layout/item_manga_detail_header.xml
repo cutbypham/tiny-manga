@@ -94,61 +94,21 @@
         android:textSize="10.5sp"
         android:visibility="gone" />
 
-    <!-- Primary Resume + compact Save button row (WebView & Refresh are in top bar) -->
-    <LinearLayout
+    <HorizontalScrollView
+        android:id="@+id/detailGenreScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btnDetailResume"
-            android:layout_width="0dp"
-            android:layout_height="42dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_btn_primary"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.08"
-            android:text="▶  START READING"
-            android:textAllCaps="true"
-            android:textColor="#FF000000"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+        android:layout_marginTop="10dp"
+        android:scrollbars="none"
+        android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/btnActionLibrary"
+            android:id="@+id/detailGenreChips"
             android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:background="@drawable/bg_btn"
-            android:gravity="center"
-            android:minWidth="92dp"
-            android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
-
-            <ImageView
-                android:id="@+id/ivActionLibIcon"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:src="@drawable/ic_heart_outline"
-                android:tint="#FF71717A" />
-
-            <TextView
-                android:id="@+id/tvActionLibLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.08"
-                android:text="SAVE"
-                android:textAllCaps="true"
-                android:textColor="#FF71717A"
-                android:textSize="10.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <View
         android:layout_width="match_parent"
@@ -177,28 +137,15 @@
         <Button
             android:id="@+id/btnDetailRetry"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_btn"
             android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="12dp"
             android:text="RETRY"
             android:textAllCaps="true"
             android:textColor="#FFFAFAFA"
             android:textSize="10.5sp"
             android:visibility="gone" />
-
-        <Button
-            android:id="@+id/btnChapterSort"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:background="@drawable/bg_btn"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:text="NEWEST"
-            android:textAllCaps="true"
-            android:textColor="#FFFAFAFA"
-            android:textSize="10.5sp" />
     </LinearLayout>
 
 </LinearLayout>

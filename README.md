@@ -1,25 +1,51 @@
-# tiny-manga
+<div align="center">
+  <img src="docs/icon.svg" width="84" height="84" alt="tiny-manga icon" />
+  <h1>tiny-manga</h1>
+  <p><b>A tiny, fast, pure-black OLED Android manga reader built for one-handed reading.</b></p>
+  <blockquote>~5.7 MB. Smaller than a single chapter, and somehow still faster than waiting for weekly releases.</blockquote>
+</div>
 
-Tiny, fast, pure-black OLED Android manga reader with local CBZ/folder support, user-installed extension compatibility, and zero-server Syncthing progress sync.
+## Screenshots
 
-> **5.67 MB.** Smaller than one chapter. #1 smallest manga reader (~2.3x smaller than Kotatsu, ~11x smaller than Mihon).
+<table>
+  <tr>
+    <td align="center"><b>Library</b></td>
+    <td align="center"><b>Browse &amp; Filters</b></td>
+    <td align="center"><b>Manga Detail</b></td>
+    <td align="center"><b>OLED Reader</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/library.png" width="210" alt="Library screen" /></td>
+    <td><img src="docs/screenshots/browse_filter.png" width="210" alt="Browse and Filters screen" /></td>
+    <td><img src="docs/screenshots/detail.png" width="210" alt="Manga Detail screen" /></td>
+    <td><img src="docs/screenshots/reader_hud.png" width="210" alt="OLED Reader screen" /></td>
+  </tr>
+</table>
 
-## Goals (v1)
-- **Minimal & fast:** Kotlin + pure Android Views (no Compose, no trackers, no bloat)
-- **Pure-black OLED UI:** distraction-free reading on a single clean interface
-- **Reading modes:** vertical webtoon scroll + paged manga (RTL & LTR)
-- **Local library:** read `.cbz` archives and image folders directly from storage
-- **Extension host:** load user-installed Tachiyomi/Mihon-compatible extension APKs
-- **Phone ↔ PC sync:** plain JSON reading progress file designed for **Syncthing** (no server/account required)
+*Demo artwork shown in screenshots is original placeholder art created for this README. No sources or copyrighted content are bundled.*
+
+## Why tiny-manga?
+
+- **One-handed OLED UI:** Passive top headers, a single floating `[ 🔍 ]` thumb pill, bottom search with a unified 2-column Library + 3-column extension results grid, a sticky bottom Detail bar (`Resume | Save | Sort | ⋮`), bottom-anchored OLED filter/action sheets, pull-to-refresh, and **double-tap History** to jump straight back into your last unfinished chapter.
+  *(Your thumb shouldn't need a gym membership just to reach the search bar.)*
+- **Built for 3 AM reading:** Pure `#000000` black, tile-per-item 32-bit `ARGB_8888` vertical webtoon reader (no muddy color banding), seamless chapter transitions with a 2s bottom pill, pinch-to-zoom, right-edge scrubber rail, and a **0-70% OLED Night Dimmer** overlay.
+  *(Zero trackers. The only thing judging your reading history at 3 AM is you.)*
+- **Fast & featherweight:** Pure Kotlin + Android Views (zero Compose), touch-down chapter prefetch, zero-copy CBZ streaming, and a **576 MB split disk cache** (64 MB covers + 512 MB pages).
+  *(Why did the bloated reader cross the road? It didn't, it's still compiling Compose.)*
+- **Bring your own sources & sync:** Read local `.cbz` archives or image folders, load user-installed Tachiyomi/Mihon `1.6`-compatible extensions, add user-supplied `index.pb` repos, save filter presets, and sync progress via plain JSON for **Syncthing**.
 
 ## Non-goals
+
 - No bundled manga or copyrighted content
 - No built-in sources or default extension repository URLs
-- No trackers (AniList/MAL), backups, migrations, or ads
-- No automatic CAPTCHA / anti-bot bypass (manual in-app WebView when needed, same model as generic readers)
+- No trackers (AniList/MAL), ads, or telemetry
+- No automatic CAPTCHA / anti-bot bypass (manual in-app WebView when needed)
 
-## Planned Progress Sync Format (`progress.json`)
-Keyed by series title/ID (not tied to a single site URL) so progress survives dead sources:
+*(If it's not in your folder or your own repo, we don't know her.)*
+
+## Progress Sync Format (`progress.json`)
+
+Keyed by normalized series title/ID (not tied to a single site URL) so your progress survives dead sources:
 
 ```json
 {
@@ -37,23 +63,21 @@ Keyed by series title/ID (not tied to a single site URL) so progress survives de
 ```
 
 ## Build
+
 Requires JDK 17, Gradle 8.10+, and Android SDK 35.
 
 ```bash
 gradle assembleRelease
 ```
 
-## Status
-**~5.67 MB** R8-shrunk release APK (`v0.2.0`), pure Kotlin `2.2.0` + Android Views (zero Compose), **verified live on device with real `1.6.x` extensions**:
-- **Bottom-nav Home:** **Library** (3-column cover grid, unread badge, **Check Updates**), **History**, **Local & Sync**, **Extensions**
-- **3-column thumbnail Browse grid:** live popular/search + Load More using each source's own `OkHttpClient` & `Headers`
-- **Local library:** CBZ streaming (`ZipFile` random access, no full extraction) & SAF image folders
-- **Cover & page disk cache:** 128 MB LRU cache for snappy repeat loads
-- **Offline downloads:** long-press any chapter to save as local `.cbz` (automatically opened offline)
-- **Syncthing sync:** zero-server **`progress.json` + `library.json`** (atomic writes, last-write-wins merge, pick existing or create new)
-- **OLED Reader:** **Vertical / Paged RTL / Paged LTR**, **pinch-to-zoom + double-tap zoom**, left/center/right tap zones, volume-key paging, keep screen on, HUD Back, **Prev/Next Chapter + auto-advance**, bounded `RGB_565` decoder
-- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `PreferenceSource`, `RateLimitInterceptor`, `UncaughtExceptionInterceptor`, `UserAgentInterceptor`, pass-through `CloudflareInterceptor`, `Injekt` (`InjektKt.getInjekt()` + `FullTypeReference`), `OkHttp 5.3.0` + `okhttp-brotli` + `okhttp-zstd`, `kotlinx-serialization-json 1.9.0` + `-okio`, `Jsoup`, `RxJava 1`, `androidx.preference`, plus user-supplied `index.pb` repo browser, `mihon://extension-store` deep-link support, & Android installer handoff
-- Zero built-in sources, zero default repo URLs, no anti-bot bypass (manual in-app `WebView` only)
+## Status (`v0.20.21`)
+
+- **Library & History:** 2-column cover grid with unread badges, `44dp` quick-play hitboxes, pull-to-refresh (banner progress, no stuck spinner), bottom multi-select dock, unified bottom search grid, and History list with double-tap-to-resume last unfinished chapter
+- **Browse & Filters:** 3-column thumbnail grid, bottom chip/search dock, `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets, `BrowseCache`, and combined English/Multi available extensions with `+ REPO` right below Installed
+- **Local & Offline:** zero-copy CBZ streaming (`FileChannel` / `ZipFile`), SAF image folders, and offline chapter downloads
+- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item vertical webtoon reader, seamless transitions, 2s chapter pill, fling-aware prefetch, Night Dimmer (0-70%), vertical/paged modes, and bottom-aligned thumb scrubber rail
+- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `OkHttp 5.3.0` + Brotli/Zstd, `Jsoup`, `RxJava 1`, user-supplied `index.pb` repos, `mihon://extension-store` deep-link support
 
 ## License
+
 MIT

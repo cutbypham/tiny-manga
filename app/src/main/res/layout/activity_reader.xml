@@ -1,28 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#FF000000">
+    android:layout_height="match_parent">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvPages"
+    <FrameLayout
+        android:id="@+id/readerViewport"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:clipToPadding="false"
-        android:scrollbars="none" />
+        android:clipChildren="true"
+        android:clipToPadding="true">
 
-    <!-- Subtle always-visible corner page indicator (hidden while HUD is open) -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvPages"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:scrollbars="none" />
+    </FrameLayout>
+
+    <View
+        android:id="@+id/nightDimOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF000000"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <TextView
-        android:id="@+id/tvCornerPage"
+        android:id="@+id/tvChapterNotice"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="10dp"
-        android:background="#99000000"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="3dp"
-        android:textColor="#CCFFFFFF"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="28dp"
+        android:background="@drawable/bg_chapter_pill"
+        android:clickable="false"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:fontFamily="monospace"
+        android:letterSpacing="0.06"
+        android:maxLines="1"
+        android:maxWidth="280dp"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="7dp"
+        android:textColor="#FFFAFAFA"
         android:textSize="10.5sp"
+        android:textStyle="bold"
         android:visibility="gone" />
 
     <!-- HUD: right vertical scrubber rail + everything else stacked at the bottom for thumb reach -->
@@ -37,9 +60,9 @@
             android:id="@+id/hudSideRail"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="end|center_vertical"
+            android:layout_gravity="end|bottom"
             android:layout_marginEnd="10dp"
-            android:layout_marginBottom="56dp"
+            android:layout_marginBottom="176dp"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_horizontal"
@@ -47,20 +70,20 @@
 
             <ImageButton
                 android:id="@+id/btnPrevChapter"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:layout_marginBottom="8dp"
                 android:background="@drawable/bg_reader_circle"
                 android:contentDescription="Previous chapter"
-                android:padding="9dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_skip_prev_up"
                 android:tint="#FFFAFAFA"
                 android:visibility="gone" />
 
             <LinearLayout
-                android:layout_width="38dp"
-                android:layout_height="290dp"
+                android:layout_width="42dp"
+                android:layout_height="220dp"
                 android:background="@drawable/bg_reader_rail"
                 android:gravity="center_horizontal"
                 android:orientation="vertical"
@@ -95,12 +118,12 @@
 
             <ImageButton
                 android:id="@+id/btnNextChapter"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_reader_circle"
                 android:contentDescription="Next chapter"
-                android:padding="9dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_skip_next_down"
                 android:tint="#FFFAFAFA"
@@ -127,6 +150,9 @@
                 android:id="@+id/hudTopBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="10dp"
@@ -171,6 +197,51 @@
                         android:textColor="#FF71717A"
                         android:textSize="11sp" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/hudDimRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="4dp">
+
+                <TextView
+                    android:id="@+id/tvDimLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:paddingVertical="4dp"
+                    android:paddingEnd="8dp"
+                    android:text="DIM"
+                    android:textColor="#FFA1A1AA"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <SeekBar
+                    android:id="@+id/seekNightDim"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="70"
+                    android:progress="0"
+                    android:progressBackgroundTint="#FF27272A"
+                    android:progressTint="#FFFAFAFA"
+                    android:thumbTint="#FFFAFAFA" />
+
+                <TextView
+                    android:id="@+id/tvDimValue"
+                    android:layout_width="36dp"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:gravity="end"
+                    android:text="0%"
+                    android:textColor="#FFA1A1AA"
+                    android:textSize="10sp" />
             </LinearLayout>
 
             <LinearLayout

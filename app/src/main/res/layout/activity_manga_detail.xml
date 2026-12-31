@@ -2,167 +2,137 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FF000000"
-    android:orientation="vertical"
-    android:paddingHorizontal="16dp"
-    android:paddingTop="8dp">
+    android:orientation="vertical">
 
-    <!-- Pinned top icon bar -->
+    <!-- Slim passive top bar -->
     <LinearLayout
-        android:id="@+id/detailNormalBar"
+        android:id="@+id/detailTopBar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <ImageButton
-            android:id="@+id/btnDetailBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Back"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_back"
-            android:tint="#FFE3E2E6" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <ImageButton
-            android:id="@+id/btnDetailMarkAllRead"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Mark all chapters read"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_check_all"
-            android:tint="#FFFAFAFA" />
-
-        <ImageButton
-            android:id="@+id/btnDetailWeb"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Open in WebView"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_web"
-            android:tint="#FFFAFAFA" />
-
-        <ImageButton
-            android:id="@+id/btnDetailRefresh"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Refresh"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_refresh"
-            android:tint="#FFFAFAFA" />
-    </LinearLayout>
-
-    <!-- Multi-select top bar -->
-    <LinearLayout
-        android:id="@+id/detailSelectionBar"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="38dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:visibility="gone">
-
-        <ImageButton
-            android:id="@+id/btnSelClose"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_icon_btn"
-            android:contentDescription="Clear selection"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_close"
-            android:tint="#FFFAFAFA" />
+        android:paddingHorizontal="14dp">
 
         <TextView
-            android:id="@+id/tvSelCount"
+            android:id="@+id/tvDetailBarTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:fontFamily="monospace"
+            android:letterSpacing="0.14"
             android:maxLines="1"
-            android:text="0 SELECTED"
-            android:textColor="#FFFAFAFA"
+            android:textAllCaps="true"
+            android:textColor="#FFA1A1AA"
             android:textSize="12sp"
             android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnSelBelow"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_btn"
-            android:fontFamily="monospace"
-            android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="BELOW"
-            android:textAllCaps="true"
-            android:textColor="#FFFAFAFA"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/btnSelInvert"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_btn"
-            android:fontFamily="monospace"
-            android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="INV"
-            android:textAllCaps="true"
-            android:textColor="#FFFAFAFA"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/btnSelAll"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_btn"
-            android:fontFamily="monospace"
-            android:minWidth="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="ALL"
-            android:textAllCaps="true"
-            android:textColor="#FFFAFAFA"
-            android:textSize="10sp" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:layout_marginBottom="8dp"
         android:background="#FF1C1C1F" />
 
-    <!-- Single unified scrolling list: header (cover, actions, scrollable description, resume) + chapters -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvChapters"
+    <!-- Pull-to-refresh unified scrolling list: header + chapters -->
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefreshDetail"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingBottom="18dp" />
+        android:layout_weight="1">
 
-    <!-- Multi-select batch action bar -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvChapters"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="18dp" />
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <!-- Sticky Bottom Action Bar -->
     <LinearLayout
-        android:id="@+id/detailActionBar"
+        android:id="@+id/detailBottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="-16dp"
+        android:background="#FF000000"
+        android:orientation="vertical">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#FF26262B" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <Button
+                android:id="@+id/btnDetailResume"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_primary"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:maxLines="1"
+                android:paddingHorizontal="10dp"
+                android:text="LOADING..."
+                android:textAllCaps="true"
+                android:textColor="#FF000000"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnActionLibrary"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn"
+                android:contentDescription="Save to Library"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_heart_outline"
+                android:tint="#FF71717A" />
+
+            <Button
+                android:id="@+id/btnChapterSort"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:minWidth="56dp"
+                android:paddingHorizontal="10dp"
+                android:text="NEW ↓"
+                android:textAllCaps="true"
+                android:textColor="#FFFAFAFA"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnDetailMenu"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_icon_btn"
+                android:contentDescription="More options"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_more_vert"
+                android:tint="#FFFAFAFA" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Unified Bottom Multi-Select Dock -->
+    <LinearLayout
+        android:id="@+id/detailSelectionDock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:background="#FF000000"
         android:orientation="vertical"
         android:visibility="gone">
@@ -173,6 +143,82 @@
             android:background="#FF26262B" />
 
         <LinearLayout
+            android:id="@+id/detailSelectionBar"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <ImageButton
+                android:id="@+id/btnSelClose"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_icon_btn"
+                android:contentDescription="Clear selection"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close"
+                android:tint="#FFFAFAFA" />
+
+            <TextView
+                android:id="@+id/tvSelCount"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:text="0 SELECTED"
+                android:textColor="#FFFAFAFA"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnSelBelow"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="BELOW"
+                android:textAllCaps="true"
+                android:textColor="#FFFAFAFA"
+                android:textSize="10.5sp" />
+
+            <Button
+                android:id="@+id/btnSelInvert"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="INV"
+                android:textAllCaps="true"
+                android:textColor="#FFFAFAFA"
+                android:textSize="10.5sp" />
+
+            <Button
+                android:id="@+id/btnSelAll"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_btn"
+                android:fontFamily="monospace"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="ALL"
+                android:textAllCaps="true"
+                android:textColor="#FFFAFAFA"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/detailActionBar"
             android:layout_width="match_parent"
             android:layout_height="52dp"
             android:gravity="center_vertical"
@@ -182,7 +228,7 @@
             <Button
                 android:id="@+id/btnBatchRead"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn"
@@ -198,7 +244,7 @@
             <Button
                 android:id="@+id/btnBatchUnread"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn"
@@ -214,7 +260,7 @@
             <Button
                 android:id="@+id/btnBatchDownload"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn"
@@ -230,7 +276,7 @@
             <Button
                 android:id="@+id/btnBatchDelete"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn"

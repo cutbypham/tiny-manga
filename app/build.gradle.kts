@@ -11,8 +11,8 @@ android {
         applicationId = "com.cutbypham.tinymanga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.20.0"
+        versionCode = 59
+        versionName = "0.20.21"
     }
 
     val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
@@ -64,6 +64,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.preference:preference-ktx:1.2.1")
 
     // Shared runtime libs expected by Tachiyomi/Mihon extension APKs

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * RAM + disk cache for resolved chapter page lists (24h TTL) so reopening
@@ -15,15 +16,27 @@ import java.util.concurrent.ConcurrentHashMap
 object PageListCache {
     private const val TTL_MS = 24L * 60L * 60L * 1000L
     private val memCache = ConcurrentHashMap<String, List<Page>>()
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var cachedDir: File? = null
 
     private fun cacheKey(sourceId: Long, chapterUrl: String): String {
         val raw = "$sourceId|$chapterUrl"
-        return MessageDigest.getInstance("SHA-256")
-            .digest(raw.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        val md = sha256Local.get()!!
+        md.reset()
+        val digest = md.digest(raw.toByteArray(Charsets.UTF_8))
+        val chars = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(chars)
     }
 
-    private fun dir(context: Context): File = File(context.cacheDir, "pagelist_cache").apply { mkdirs() }
+    private fun dir(context: Context): File =
+        cachedDir ?: File(context.cacheDir, "pagelist_cache").apply { mkdirs() }.also { cachedDir = it }
 
     private fun fileFor(context: Context, key: String): File = File(dir(context), "$key.json")
 
@@ -60,32 +73,36 @@ object PageListCache {
         if (chapterUrl.isBlank() || pages.isEmpty()) return
         val key = cacheKey(sourceId, chapterUrl)
         memCache[key] = pages
-        runCatching {
-            val arr = JSONArray()
-            for (p in pages) {
-                arr.put(
-                    JSONObject()
-                        .put("idx", p.index)
-                        .put("url", p.url)
-                        .put("img", p.imageUrl ?: "")
-                )
-            }
-            val payload = JSONObject()
-                .put("savedAtMs", System.currentTimeMillis())
-                .put("pages", arr)
-                .toString()
-            val file = fileFor(context, key)
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(payload, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(payload, Charsets.UTF_8)
-                tmp.delete()
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            runCatching {
+                val arr = JSONArray()
+                for (p in pages) {
+                    arr.put(
+                        JSONObject()
+                            .put("idx", p.index)
+                            .put("url", p.url)
+                            .put("img", p.imageUrl ?: "")
+                    )
+                }
+                val payload = JSONObject()
+                    .put("savedAtMs", System.currentTimeMillis())
+                    .put("pages", arr)
+                    .toString()
+                val file = fileFor(appCtx, key)
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(payload, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(payload, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }
 
     fun clearAll(context: Context) {
         memCache.clear()
+        cachedDir = null
         runCatching { File(context.cacheDir, "pagelist_cache").deleteRecursively() }
     }
 }

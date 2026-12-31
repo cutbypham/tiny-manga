@@ -4,6 +4,9 @@ import android.util.Log
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -108,13 +111,15 @@ object SourceChapterFetcher {
                     }
                     extractUpdateResult(raw)
                 } else {
-                    val list = source.getChapterList(manga)
-                    val details = if (manga.description.isNullOrBlank()) {
-                        runCatching { source.getMangaDetails(manga) }.getOrNull()
-                    } else {
-                        null
+                    coroutineScope {
+                        val chDef = async(Dispatchers.IO) { source.getChapterList(manga) }
+                        val detDef = if (manga.description.isNullOrBlank()) {
+                            async(Dispatchers.IO) { runCatching { source.getMangaDetails(manga) }.getOrNull() }
+                        } else {
+                            null
+                        }
+                        detDef?.await() to chDef.await()
                     }
-                    details to list
                 }
             }
         }

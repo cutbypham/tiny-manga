@@ -20,7 +20,8 @@ data class ReadingProgress(
     val sourceName: String = "",
     val mangaUrl: String = "",
     val thumbnailUrl: String? = null,
-    val chapterUrl: String = ""
+    val chapterUrl: String = "",
+    val scrollOffset: Int = 0
 )
 
 /**
@@ -34,17 +35,26 @@ object ProgressStore {
     private const val FORMAT_VERSION = 1
 
     @Volatile private var memCache: Map<String, ReadingProgress>? = null
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
+
+    fun preloadAsync(context: Context) {
+        if (memCache != null) return
+        val appCtx = context.applicationContext
+        ioExecutor.execute { runCatching { loadAll(appCtx) } }
+    }
 
     const val MODE_VERTICAL = "vertical"
     const val MODE_RTL = "rtl"
     const val MODE_LTR = "ltr"
 
+    private val EXT_REGEX = Regex("\\.(cbz|zip)$", RegexOption.IGNORE_CASE)
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+
     fun normalizeId(title: String): String {
         val stripped = title
-            .replace(Regex("\\.(cbz|zip)$", RegexOption.IGNORE_CASE), "")
+            .replace(EXT_REGEX, "")
             .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]+"), "-")
+            .replace(NON_ALNUM_REGEX, "-")
             .trim('-')
         return stripped.ifEmpty { "untitled" }
     }
@@ -128,8 +138,8 @@ object ProgressStore {
         val snapshot = current.toMap()
         memCache = snapshot
         val appCtx = context.applicationContext
-        val json = serialize(snapshot)
         ioExecutor.execute {
+            val json = serialize(snapshot)
             writeAtomic(localFile(appCtx), json)
             val syncUri = getSyncUri(appCtx)
             if (syncUri != null) {
@@ -215,7 +225,8 @@ object ProgressStore {
                 sourceName = obj.optString("sourceName", ""),
                 mangaUrl = obj.optString("mangaUrl", ""),
                 thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
-                chapterUrl = obj.optString("chapterUrl", "")
+                chapterUrl = obj.optString("chapterUrl", ""),
+                scrollOffset = obj.optInt("scrollOffset", 0)
             )
         }
         return result
@@ -236,12 +247,13 @@ object ProgressStore {
             if (item.mangaUrl.isNotBlank()) obj.put("mangaUrl", item.mangaUrl)
             if (!item.thumbnailUrl.isNullOrBlank()) obj.put("thumbnailUrl", item.thumbnailUrl)
             if (item.chapterUrl.isNotBlank()) obj.put("chapterUrl", item.chapterUrl)
+            if (item.scrollOffset != 0) obj.put("scrollOffset", item.scrollOffset)
             itemsObj.put(id, obj)
         }
         val root = JSONObject()
             .put("version", FORMAT_VERSION)
             .put("items", itemsObj)
-        return root.toString(2) + "\n"
+        return root.toString()
     }
 
     private fun writeAtomic(file: File, content: String) {

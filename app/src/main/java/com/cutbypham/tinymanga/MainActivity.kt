@@ -9,11 +9,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewStub
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -36,6 +40,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
@@ -55,13 +60,15 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Tab { LIBRARY, HISTORY, BROWSE, MORE }
 
-    private val executor = Executors.newFixedThreadPool(3)
-    private val imageExecutor = Executors.newFixedThreadPool(3)
+    private val executor = Executors.newFixedThreadPool(3, AppThreads.factory("tm-main"))
+    private val imageExecutor = Executors.newFixedThreadPool(4, AppThreads.factory("tm-main-img"))
     private val mainHandler = Handler(Looper.getMainLooper())
     private var libExtSearchRunnable: Runnable? = null
     private val libExtSearchToken = AtomicInteger(0)
+    private var hasResumedOnce = false
 
     private var currentTab = Tab.LIBRARY
+    private var lastHistoryTabTapMs: Long = 0L
     private var searchQuery: String = ""
     private var searchOpen: Boolean = false
     private var globalSearchActive: Boolean = false
@@ -70,12 +77,14 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isUpdatingLibrary = false
 
     private lateinit var tvHeaderTitle: TextView
-    private lateinit var btnHeaderSearch: ImageButton
-    private lateinit var btnHeaderAdd: ImageButton
-    private lateinit var btnHeaderWeb: ImageButton
-    private lateinit var btnHeaderAction: ImageButton
-    private lateinit var btnHeaderMore: ImageButton
+    private lateinit var tvHeaderMeta: TextView
+    private lateinit var mainThumbDock: LinearLayout
+    private lateinit var btnDockSearch: ImageButton
+    private lateinit var btnDockMore: ImageButton
+    private lateinit var mainSearchDock: LinearLayout
+    private lateinit var btnSearchClose: ImageButton
     private lateinit var etMainSearch: EditText
+    private lateinit var btnGlobalSearchCta: Button
     private lateinit var tvUpdateBanner: TextView
     private lateinit var tvStorageStatus: TextView
     private lateinit var tvBackupStatus: TextView
@@ -86,12 +95,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAutoUpdateStatus: TextView
     private lateinit var btnToggleAutoUpdate: Button
     private lateinit var panelLibrary: LinearLayout
+    private lateinit var swipeRefreshLibrary: SwipeRefreshLayout
     private lateinit var rvLibrary: RecyclerView
-    private lateinit var tvLibExtHeader: TextView
-    private lateinit var rvLibExtHits: RecyclerView
     private lateinit var rvRecent: RecyclerView
     private lateinit var rvBrowseTab: RecyclerView
-    private lateinit var panelMore: ScrollView
+    private var panelMore: ScrollView? = null
     private lateinit var tvEmptyState: TextView
 
     private lateinit var ivTabLibrary: ImageView
@@ -102,13 +110,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libSelectionBar: LinearLayout
     private lateinit var tvLibSelCount: TextView
     private lateinit var mainBottomNav: LinearLayout
-    private lateinit var libSelectionActions: LinearLayout
+    private lateinit var libSelectionDock: LinearLayout
     private val selectedLibraryIds = linkedSetOf<String>()
     private var lastLibSelectedPos: Int = -1
     private var displayedLibraryEntries: List<LibraryEntry> = emptyList()
 
     private lateinit var libraryAdapter: LibraryAdapter
-    private lateinit var libExtAdapter: GlobalSearchAdapter
     private lateinit var recentAdapter: RecentAdapter
     private lateinit var browseAdapter: BrowseListAdapter
     private lateinit var globalSearchAdapter: GlobalSearchAdapter
@@ -195,33 +202,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createStartMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle)
-        btnHeaderSearch = findViewById(R.id.btnHeaderSearch)
-        btnHeaderAdd = findViewById(R.id.btnHeaderAdd)
-        btnHeaderWeb = findViewById(R.id.btnHeaderWeb)
-        btnHeaderAction = findViewById(R.id.btnHeaderAction)
-        btnHeaderMore = findViewById(R.id.btnHeaderMore)
+        tvHeaderMeta = findViewById(R.id.tvHeaderMeta)
+        mainThumbDock = findViewById(R.id.mainThumbDock)
+        btnDockSearch = findViewById(R.id.btnDockSearch)
+        btnDockMore = findViewById(R.id.btnDockMore)
+        mainSearchDock = findViewById(R.id.mainSearchDock)
+        btnSearchClose = findViewById(R.id.btnSearchClose)
         etMainSearch = findViewById(R.id.etMainSearch)
+        btnGlobalSearchCta = findViewById(R.id.btnGlobalSearchCta)
         tvUpdateBanner = findViewById(R.id.tvUpdateBanner)
-        tvStorageStatus = findViewById(R.id.tvStorageStatus)
-        tvBackupStatus = findViewById(R.id.tvBackupStatus)
-        btnToggleAutoBackup = findViewById(R.id.btnToggleAutoBackup)
-        tvAppUpdateStatus = findViewById(R.id.tvAppUpdateStatus)
-        tvAppVersion = findViewById(R.id.tvAppVersion)
-        tvAppVersion.text = "TINY-MANGA V${BuildConfig.VERSION_NAME}"
-        tvCacheStatus = findViewById(R.id.tvCacheStatus)
-        tvAutoUpdateStatus = findViewById(R.id.tvAutoUpdateStatus)
-        btnToggleAutoUpdate = findViewById(R.id.btnToggleAutoUpdate)
         panelLibrary = findViewById(R.id.panelLibrary)
+        swipeRefreshLibrary = findViewById(R.id.swipeRefreshLibrary)
+        swipeRefreshLibrary.setProgressBackgroundColorSchemeColor(0xFF141417.toInt())
+        swipeRefreshLibrary.setColorSchemeColors(0xFFFAFAFA.toInt())
+        swipeRefreshLibrary.setOnRefreshListener {
+            swipeRefreshLibrary.isRefreshing = false
+            checkLibraryUpdates()
+        }
         rvLibrary = findViewById(R.id.rvLibrary)
-        tvLibExtHeader = findViewById(R.id.tvLibExtHeader)
-        rvLibExtHits = findViewById(R.id.rvLibExtHits)
         rvRecent = findViewById(R.id.rvRecent)
         rvBrowseTab = findViewById(R.id.rvBrowseTab)
-        panelMore = findViewById(R.id.panelMore)
         tvEmptyState = findViewById(R.id.tvEmptyState)
 
         ivTabLibrary = findViewById(R.id.ivTabLibrary)
@@ -232,7 +237,7 @@ class MainActivity : AppCompatActivity() {
         libSelectionBar = findViewById(R.id.libSelectionBar)
         tvLibSelCount = findViewById(R.id.tvLibSelCount)
         mainBottomNav = findViewById(R.id.mainBottomNav)
-        libSelectionActions = findViewById(R.id.libSelectionActions)
+        libSelectionDock = findViewById(R.id.libSelectionDock)
 
         findViewById<ImageButton>(R.id.btnLibSelClose).setOnClickListener {
             selectedLibraryIds.clear()
@@ -263,7 +268,7 @@ class MainActivity : AppCompatActivity() {
                         lastLibSelectedPos = -1
                         refreshUi()
                     }
-                    searchOpen -> btnHeaderSearch.performClick()
+                    searchOpen -> closeSearch()
                     else -> {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -305,29 +310,41 @@ class MainActivity : AppCompatActivity() {
                     lastLibSelectedPos = pos
                 }
                 refreshUi()
-            }
+            },
+            onExtHitClick = { hit -> openSearchHit(hit) }
         )
-        rvLibrary.layoutManager = GridLayoutManager(this, 2)
+        rvLibrary.setHasFixedSize(true)
+        rvLibrary.itemAnimator = null
+        rvLibrary.setItemViewCacheSize(12)
+        val libGlm = GridLayoutManager(this, 6)
+        libGlm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int = when (libraryAdapter.getItemViewType(position)) {
+                LibraryAdapter.TYPE_LIBRARY -> 3
+                LibraryAdapter.TYPE_EXT_HIT -> 2
+                else -> 6
+            }
+        }
+        rvLibrary.layoutManager = libGlm
         rvLibrary.adapter = libraryAdapter
-
-        libExtAdapter = GlobalSearchAdapter(imageExecutor) { hit -> openSearchHit(hit) }
-        rvLibExtHits.layoutManager = LinearLayoutManager(this)
-        rvLibExtHits.adapter = libExtAdapter
 
         recentAdapter = RecentAdapter(
             executor = imageExecutor,
             onClick = { item -> openHistoryItem(item, autoResume = false) },
             onPlayClick = { item -> openHistoryItem(item, autoResume = true) },
             onLongClick = { item ->
-                AlertDialog.Builder(this)
-                    .setTitle(item.title)
-                    .setItems(arrayOf("Remove from History")) { _, _ ->
+                UiSheet.showActionSheet(
+                    this,
+                    item.title,
+                    listOf(SheetAction("Remove from History", destructive = true) {
                         ProgressStore.remove(this, item.id)
                         refreshUi()
-                    }
-                    .show()
+                    })
+                )
             }
         )
+        rvRecent.setHasFixedSize(true)
+        rvRecent.itemAnimator = null
+        rvRecent.setItemViewCacheSize(12)
         rvRecent.layoutManager = LinearLayoutManager(this)
         rvRecent.adapter = recentAdapter
 
@@ -335,48 +352,58 @@ class MainActivity : AppCompatActivity() {
             executor = imageExecutor,
             onExtClick = { ext -> openExtension(ext) },
             onSettingsClick = { ext -> openExtensionSettings(ext) },
-            onUninstallClick = { ext -> uninstallExtension(ext) },
             onInstallClick = { item -> downloadAndInstall(item) },
-            onWebClick = { url ->
-                startActivity(Intent(this, WebViewActivity::class.java).apply {
-                    putExtra(WebViewActivity.EXTRA_URL, url)
-                })
+            onInstalledMoreClick = { ext, repoMatch ->
+                val actions = mutableListOf<SheetAction>()
+                actions.add(SheetAction("Open Source") { openExtension(ext) })
+                if (repoMatch != null && repoMatch.versionCode > ext.versionCode) {
+                    actions.add(SheetAction("Update to v${repoMatch.version}") { downloadAndInstall(repoMatch) })
+                }
+                if (ext.sources.any { it is ConfigurableSource }) {
+                    actions.add(SheetAction("Extension Settings") { openExtensionSettings(ext) })
+                }
+                actions.add(SheetAction("Uninstall", destructive = true) { uninstallExtension(ext) })
+                UiSheet.showActionSheet(this, ext.displayName, actions)
+            },
+            onAvailableMoreClick = { item ->
+                val actions = mutableListOf<SheetAction>()
+                actions.add(SheetAction("Install") { downloadAndInstall(item) })
+                if (item.baseUrl.isNotBlank()) {
+                    actions.add(SheetAction("Open Website") {
+                        startActivity(Intent(this, WebViewActivity::class.java).apply {
+                            putExtra(WebViewActivity.EXTRA_URL, item.baseUrl)
+                        })
+                    })
+                }
+                UiSheet.showActionSheet(this, item.name, actions)
             }
         )
         globalSearchAdapter = GlobalSearchAdapter(imageExecutor) { hit -> openSearchHit(hit) }
+        rvBrowseTab.setHasFixedSize(true)
+        rvBrowseTab.itemAnimator = null
+        rvBrowseTab.setItemViewCacheSize(12)
         rvBrowseTab.layoutManager = LinearLayoutManager(this)
         rvBrowseTab.adapter = browseAdapter
 
-        btnHeaderSearch.setOnClickListener {
-            searchOpen = !searchOpen
-            if (!searchOpen) {
-                searchQuery = ""
-                etMainSearch.setText("")
-                globalSearchActive = false
-                if (currentTab == Tab.BROWSE) rvBrowseTab.adapter = browseAdapter
-                hideLibExtHits()
-                etMainSearch.clearFocus()
+        btnGlobalSearchCta.setOnClickListener {
+            val q = etMainSearch.text?.toString()?.trim().orEmpty()
+            if (q.isNotEmpty()) {
                 hideKeyboard(etMainSearch)
-            }
-            etMainSearch.visibility = if (searchOpen) View.VISIBLE else View.GONE
-            btnHeaderSearch.setImageResource(if (searchOpen) R.drawable.ic_close else R.drawable.ic_search)
-            refreshUi()
-            if (searchOpen) {
-                etMainSearch.post { showKeyboard(etMainSearch) }
+                runGlobalSearch(q)
             }
         }
-
-        btnHeaderAdd.setOnClickListener { showRepoDialog() }
-        btnHeaderWeb.setOnClickListener { startActivity(Intent(this, WebViewActivity::class.java)) }
-        btnHeaderAction.setOnClickListener { checkLibraryUpdates() }
-        btnHeaderMore.setOnClickListener {
+        btnDockSearch.setOnClickListener { openSearch() }
+        btnSearchClose.setOnClickListener { closeSearch() }
+        btnDockMore.setOnClickListener {
             if (currentTab == Tab.HISTORY) {
-                AlertDialog.Builder(this)
-                    .setItems(arrayOf("Clear all history")) { _, _ ->
+                UiSheet.showActionSheet(
+                    this,
+                    "HISTORY",
+                    listOf(SheetAction("Clear all history", destructive = true) {
                         ProgressStore.loadAll(this).keys.forEach { ProgressStore.remove(this, it) }
                         refreshUi()
-                    }
-                    .show()
+                    })
+                )
             }
         }
 
@@ -393,8 +420,7 @@ class MainActivity : AppCompatActivity() {
                     Tab.HISTORY -> refreshUi()
                     Tab.BROWSE -> {
                         if (searchQuery.isEmpty() && globalSearchActive) {
-                            globalSearchActive = false
-                            rvBrowseTab.adapter = browseAdapter
+                            exitBrowseGlobalSearch()
                         }
                         refreshUi()
                     }
@@ -418,10 +444,68 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnExportBackup).setOnClickListener {
+        findViewById<LinearLayout>(R.id.tabLibrary).setOnClickListener {
+            lastHistoryTabTapMs = 0L
+            switchTab(Tab.LIBRARY)
+        }
+        findViewById<LinearLayout>(R.id.tabHistory).setOnClickListener {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastHistoryTabTapMs <= 450L) {
+                lastHistoryTabTapMs = 0L
+                resumeLastUnfinishedHistory()
+                return@setOnClickListener
+            }
+            lastHistoryTabTapMs = now
+            switchTab(Tab.HISTORY)
+        }
+        findViewById<LinearLayout>(R.id.tabBrowse).setOnClickListener {
+            lastHistoryTabTapMs = 0L
+            switchTab(Tab.BROWSE)
+        }
+        findViewById<LinearLayout>(R.id.tabMore).setOnClickListener {
+            lastHistoryTabTapMs = 0L
+            switchTab(Tab.MORE)
+        }
+
+        window.decorView.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                BackgroundPreloader.start(this)
+                BackupManager.maybeAutoBackupAsync(this)
+                maybeAutoUpdateLibrary()
+                checkAppUpdateSilently()
+            }
+        }, 1500L)
+        requestNotifPermissionOnce()
+        handleAutoOpen(intent)
+        Log.i("TinyMangaPerf", "MainCreate: ${SystemClock.elapsedRealtime() - createStartMs}ms")
+        window.decorView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                val now = SystemClock.elapsedRealtime()
+                Log.i("TinyMangaPerf", "MainFirstFrame: ${now - createStartMs}ms (sinceApp=${now - TinyMangaApp.appCreateStartMs}ms)")
+                return true
+            }
+        })
+    }
+
+    private fun ensureMorePanelInflated(): ScrollView {
+        panelMore?.let { return it }
+        val inflated = findViewById<ViewStub>(R.id.stubPanelMore).inflate() as ScrollView
+        panelMore = inflated
+        tvStorageStatus = inflated.findViewById(R.id.tvStorageStatus)
+        tvBackupStatus = inflated.findViewById(R.id.tvBackupStatus)
+        btnToggleAutoBackup = inflated.findViewById(R.id.btnToggleAutoBackup)
+        tvAppUpdateStatus = inflated.findViewById(R.id.tvAppUpdateStatus)
+        tvAppVersion = inflated.findViewById(R.id.tvAppVersion)
+        tvAppVersion.text = "TINY-MANGA V${BuildConfig.VERSION_NAME}"
+        tvCacheStatus = inflated.findViewById(R.id.tvCacheStatus)
+        tvAutoUpdateStatus = inflated.findViewById(R.id.tvAutoUpdateStatus)
+        btnToggleAutoUpdate = inflated.findViewById(R.id.btnToggleAutoUpdate)
+
+        inflated.findViewById<Button>(R.id.btnExportBackup).setOnClickListener {
             exportBackupLauncher.launch(BackupManager.suggestedFileName())
         }
-        findViewById<Button>(R.id.btnImportBackup).setOnClickListener {
+        inflated.findViewById<Button>(R.id.btnImportBackup).setOnClickListener {
             importBackupLauncher.launch(arrayOf("*/*"))
         }
         btnToggleAutoBackup.setOnClickListener {
@@ -429,7 +513,7 @@ class MainActivity : AppCompatActivity() {
             BackupManager.setAutoBackupEnabled(this, next)
             refreshBackupStatus()
         }
-        findViewById<Button>(R.id.btnStorageLocation).setOnClickListener {
+        inflated.findViewById<Button>(R.id.btnStorageLocation).setOnClickListener {
             pickBackupFolderLauncher.launch(null)
         }
         btnToggleAutoUpdate.setOnClickListener {
@@ -437,10 +521,10 @@ class MainActivity : AppCompatActivity() {
             LibraryUpdater.setAutoUpdateEnabled(this, next)
             refreshAutoUpdateStatus()
         }
-        findViewById<Button>(R.id.btnCheckAppUpdate).setOnClickListener {
+        inflated.findViewById<Button>(R.id.btnCheckAppUpdate).setOnClickListener {
             checkAppUpdateInteractive()
         }
-        findViewById<Button>(R.id.btnClearCache).setOnClickListener {
+        inflated.findViewById<Button>(R.id.btnClearCache).setOnClickListener {
             executor.execute {
                 ImageCache.clearAll(this)
                 ChapterCache.clearAll(this)
@@ -450,18 +534,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
-        findViewById<LinearLayout>(R.id.tabLibrary).setOnClickListener { switchTab(Tab.LIBRARY) }
-        findViewById<LinearLayout>(R.id.tabHistory).setOnClickListener { switchTab(Tab.HISTORY) }
-        findViewById<LinearLayout>(R.id.tabBrowse).setOnClickListener { switchTab(Tab.BROWSE) }
-        findViewById<LinearLayout>(R.id.tabMore).setOnClickListener { switchTab(Tab.MORE) }
-
-        BackgroundPreloader.start(this)
-        BackupManager.maybeAutoBackupAsync(this)
-        maybeAutoUpdateLibrary()
-        requestNotifPermissionOnce()
-        checkAppUpdateSilently()
-        handleAutoOpen(intent)
+        return inflated
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -503,20 +576,14 @@ class MainActivity : AppCompatActivity() {
 
         if (intent.getBooleanExtra("auto_focus_search", false)) {
             intent.removeExtra("auto_focus_search")
-            if (!searchOpen) {
-                btnHeaderSearch.performClick()
-            } else {
-                etMainSearch.post { showKeyboard(etMainSearch) }
-            }
+            openSearch()
             return
         }
 
         intent.getStringExtra("auto_search")?.trim()?.takeIf { it.isNotEmpty() }?.let { q ->
             searchOpen = true
             searchQuery = q
-            etMainSearch.visibility = View.VISIBLE
             etMainSearch.setText(q)
-            btnHeaderSearch.setImageResource(R.drawable.ic_close)
             refreshUi()
             if (currentTab == Tab.LIBRARY) runLibraryExtensionSearch(q)
             return
@@ -607,9 +674,7 @@ class MainActivity : AppCompatActivity() {
     private fun hideLibExtHits() {
         libExtSearchRunnable?.let { mainHandler.removeCallbacks(it) }
         libExtSearchToken.incrementAndGet()
-        tvLibExtHeader.visibility = View.GONE
-        rvLibExtHits.visibility = View.GONE
-        libExtAdapter.submit(emptyList(), "")
+        if (::libraryAdapter.isInitialized) libraryAdapter.clearExtSection()
     }
 
     private fun scheduleLibraryExtensionSearch(query: String) {
@@ -623,21 +688,36 @@ class MainActivity : AppCompatActivity() {
         mainHandler.postDelayed(r, 450L)
     }
 
+    private fun collectGlobalSearchSources(): List<CatalogueSource> {
+        val seenIds = mutableSetOf<Long>()
+        val result = mutableListOf<CatalogueSource>()
+        for (ext in ExtensionHost.listInstalled(this)) {
+            val catalogue = ext.sources.filterIsInstance<CatalogueSource>()
+            if (catalogue.isEmpty()) continue
+            val en = catalogue.filter { it.lang.equals("en", ignoreCase = true) }
+            val pick = if (en.isNotEmpty()) en else catalogue
+            for (src in pick) {
+                if (seenIds.add(src.id)) {
+                    result.add(src)
+                }
+            }
+        }
+        return result
+    }
+
     private fun runLibraryExtensionSearch(query: String) {
         val token = libExtSearchToken.incrementAndGet()
-        val sources = ExtensionHost.listInstalled(this).flatMap { ext ->
-            val en = ext.sources.filter { it.lang.equals("en", ignoreCase = true) }
-            val pick = if (en.isNotEmpty()) en else ext.sources
-            pick.filterIsInstance<CatalogueSource>().take(1)
-        }
+        val sources = collectGlobalSearchSources()
         if (sources.isEmpty()) return
 
-        tvLibExtHeader.text = "Searching extensions for \"$query\"..."
-        tvLibExtHeader.visibility = View.VISIBLE
-        rvLibExtHits.visibility = View.VISIBLE
+        val allLibIds = LibraryStore.loadAll(this).keys
+        val shownLibIds = displayedLibraryEntries.map { it.id }.toSet()
+        libraryAdapter.submitExtSection("SEARCHING EXTENSIONS...", emptyList(), query, allLibIds)
 
         executor.execute {
             val hits = java.util.Collections.synchronizedList(mutableListOf<GlobalSearchHit>())
+            val seenKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            val doneCount = AtomicInteger(0)
             val latch = CountDownLatch(sources.size)
             val pool = Executors.newFixedThreadPool(minOf(3, sources.size))
             for (src in sources) {
@@ -648,31 +728,34 @@ class MainActivity : AppCompatActivity() {
                                 src.getSearchManga(1, query, src.getFilterList())
                             }
                         }
-                        for (m in mp.mangas.take(6)) {
-                            hits.add(GlobalSearchHit(src.id, src.name, m))
+                        for (m in mp.mangas.take(12)) {
+                            val norm = ProgressStore.normalizeId(m.title)
+                            if (norm in shownLibIds) continue
+                            if (seenKeys.add("${src.id}|${m.url}")) {
+                                hits.add(GlobalSearchHit(src.id, src.name, m))
+                            }
                         }
+                    }
+                    val done = doneCount.incrementAndGet()
+                    val snapshot = hits.toList().sortedByDescending {
+                        FuzzyMatcher.match(it.manga.title, query)?.score ?: 0
+                    }
+                    runOnUiThread {
+                        if (token != libExtSearchToken.get() || currentTab != Tab.LIBRARY || searchQuery != query) {
+                            return@runOnUiThread
+                        }
+                        val header = when {
+                            done < sources.size -> "SEARCHING EXTENSIONS ($done/${sources.size}) · ${snapshot.size}"
+                            snapshot.isEmpty() -> "NO EXTENSION RESULTS FOR \"${query.uppercase()}\""
+                            else -> "FROM EXTENSIONS (${snapshot.size})"
+                        }
+                        libraryAdapter.submitExtSection(header, snapshot, query, allLibIds)
                     }
                     latch.countDown()
                 }
             }
             latch.await()
             pool.shutdownNow()
-            runOnUiThread {
-                if (token != libExtSearchToken.get() || currentTab != Tab.LIBRARY || searchQuery != query) {
-                    return@runOnUiThread
-                }
-                val sorted = hits.sortedByDescending {
-                    FuzzyMatcher.match(it.manga.title, query)?.score ?: 0
-                }
-                if (sorted.isEmpty()) {
-                    tvLibExtHeader.text = "No extension results for \"$query\""
-                    rvLibExtHits.visibility = View.GONE
-                } else {
-                    tvLibExtHeader.text = "From Extensions (${sorted.size})"
-                    rvLibExtHits.visibility = View.VISIBLE
-                    libExtAdapter.submit(sorted, query)
-                }
-            }
         }
     }
 
@@ -703,17 +786,18 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BrowseActivity.EXTRA_SOURCE_NAME, s.name)
             })
         } else {
-            val names = candidates.map { "${it.name} (${it.lang.uppercase()})" }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle(ext.name)
-                .setItems(names) { _, idx ->
-                    val s = candidates[idx]
-                    startActivity(Intent(this, BrowseActivity::class.java).apply {
-                        putExtra(BrowseActivity.EXTRA_SOURCE_ID, s.id)
-                        putExtra(BrowseActivity.EXTRA_SOURCE_NAME, s.name)
-                    })
+            UiSheet.showActionSheet(
+                this,
+                ext.name,
+                candidates.map { s ->
+                    SheetAction("${s.name} (${s.lang.uppercase()})") {
+                        startActivity(Intent(this, BrowseActivity::class.java).apply {
+                            putExtra(BrowseActivity.EXTRA_SOURCE_ID, s.id)
+                            putExtra(BrowseActivity.EXTRA_SOURCE_NAME, s.name)
+                        })
+                    }
                 }
-                .show()
+            )
         }
     }
 
@@ -752,36 +836,70 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val globalSearchToken = AtomicInteger(0)
+
     private fun runGlobalSearch(query: String) {
-        val sources = ExtensionHost.listInstalled(this).flatMap { ext ->
-            val en = ext.sources.filter { it.lang.equals("en", ignoreCase = true) }
-            val pick = if (en.isNotEmpty()) en else ext.sources
-            pick.filterIsInstance<CatalogueSource>().take(1)
-        }
+        val sources = collectGlobalSearchSources()
         if (sources.isEmpty()) {
             Toast.makeText(this, "No extensions installed", Toast.LENGTH_SHORT).show()
             return
         }
+        val token = globalSearchToken.incrementAndGet()
         globalSearchActive = true
+        btnGlobalSearchCta.visibility = View.GONE
         tvUpdateBanner.visibility = View.VISIBLE
-        tvUpdateBanner.text = "Searching ${sources.size} source(s) for \"$query\"..."
+        tvUpdateBanner.setOnClickListener(null)
+        tvUpdateBanner.text = "Searching 0/${sources.size} source(s) for \"$query\"..."
+        tvEmptyState.visibility = View.GONE
+        if (rvBrowseTab.layoutManager !is GridLayoutManager) {
+            rvBrowseTab.layoutManager = GridLayoutManager(this, 3)
+        }
         rvBrowseTab.adapter = globalSearchAdapter
         globalSearchAdapter.submit(emptyList(), query)
 
         executor.execute {
             val hits = java.util.Collections.synchronizedList(mutableListOf<GlobalSearchHit>())
+            val doneCount = AtomicInteger(0)
+            val failCount = AtomicInteger(0)
             val latch = CountDownLatch(sources.size)
-            val pool = Executors.newFixedThreadPool(minOf(3, sources.size))
+            val pool = Executors.newFixedThreadPool(minOf(4, sources.size))
             for (src in sources) {
                 pool.execute {
-                    runCatching {
-                        val mp = runBlocking {
+                    val outcome = runCatching {
+                        runBlocking {
                             withTimeout(12_000L) {
-                                src.getSearchManga(1, query, src.getFilterList())
+                                val filters = runCatching { src.getFilterList() }
+                                    .getOrElse { eu.kanade.tachiyomi.source.model.FilterList() }
+                                src.getSearchManga(1, query, filters)
                             }
                         }
-                        for (m in mp.mangas.take(8)) {
+                    }
+                    val mp = outcome.getOrNull()
+                    if (mp != null) {
+                        for (m in mp.mangas.take(10)) {
                             hits.add(GlobalSearchHit(src.id, src.name, m))
+                        }
+                    } else {
+                        failCount.incrementAndGet()
+                        android.util.Log.w("TinyMangaSearch", "Global search failed for ${src.name}", outcome.exceptionOrNull())
+                    }
+                    val done = doneCount.incrementAndGet()
+                    val snapshot = hits.toList().sortedByDescending {
+                        FuzzyMatcher.match(it.manga.title, query)?.score ?: 0
+                    }
+                    runOnUiThread {
+                        if (token != globalSearchToken.get() || !globalSearchActive) return@runOnUiThread
+                        globalSearchAdapter.submit(snapshot, query)
+                        val failed = failCount.get()
+                        val failNote = if (failed > 0) " · $failed failed" else ""
+                        if (done < sources.size) {
+                            tvUpdateBanner.visibility = View.VISIBLE
+                            tvUpdateBanner.text = "Searching $done/${sources.size} sources · ${snapshot.size} results$failNote"
+                        } else {
+                            tvUpdateBanner.visibility = if (snapshot.isEmpty() || failed > 0) View.VISIBLE else View.GONE
+                            tvUpdateBanner.text = "${snapshot.size} result(s) across ${sources.size} source(s)$failNote"
+                            tvEmptyState.visibility = if (snapshot.isEmpty()) View.VISIBLE else View.GONE
+                            tvEmptyState.text = "No results for \"$query\" across ${sources.size} source(s)."
                         }
                     }
                     latch.countDown()
@@ -789,38 +907,23 @@ class MainActivity : AppCompatActivity() {
             }
             latch.await()
             pool.shutdownNow()
-            runOnUiThread {
-                tvUpdateBanner.visibility = View.GONE
-                val sorted = hits.sortedByDescending {
-                    FuzzyMatcher.match(it.manga.title, query)?.score ?: 0
-                }
-                globalSearchAdapter.submit(sorted, query)
-                tvEmptyState.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
-                tvEmptyState.text = "No results for \"$query\"."
-            }
         }
     }
 
     private fun showRepoDialog() {
         val repos = ExtensionRepoClient.getRepos(this)
-        val options = mutableListOf("Add repo URL (index.pb)")
-        if (repos.isNotEmpty()) options.add("Refresh repo list")
-        options.addAll(repos.map { "Remove: $it" })
-        AlertDialog.Builder(this)
-            .setTitle("Extension Repos (user-supplied)")
-            .setItems(options.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> promptAddRepoUrl()
-                    repos.isNotEmpty() && which == 1 -> loadRepoExtensionsIfNeeded(forceRefresh = true)
-                    else -> {
-                        val idx = if (repos.isNotEmpty()) which - 2 else which - 1
-                        ExtensionRepoClient.removeRepo(this, repos[idx])
-                        cachedRepoExtensions = emptyList()
-                        refreshUi()
-                    }
-                }
-            }
-            .show()
+        val actions = mutableListOf(SheetAction("Add repo URL (index.pb)") { promptAddRepoUrl() })
+        if (repos.isNotEmpty()) {
+            actions.add(SheetAction("Refresh repo list") { loadRepoExtensionsIfNeeded(forceRefresh = true) })
+        }
+        repos.forEach { repo ->
+            actions.add(SheetAction("Remove: $repo", destructive = true) {
+                ExtensionRepoClient.removeRepo(this, repo)
+                cachedRepoExtensions = emptyList()
+                refreshUi()
+            })
+        }
+        UiSheet.showActionSheet(this, "Extension Repos", actions)
     }
 
     private fun handleRepoDeepLink(intent: Intent): Boolean {
@@ -864,26 +967,81 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun promptAddRepoUrl() {
+        val d = resources.displayMetrics.density
+        val pad = (14 * d).toInt()
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * d).toInt(), pad, (12 * d).toInt())
+        }
+        body.addView(TextView(this).apply {
+            text = "ADD REPO URL"
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            letterSpacing = 0.12f
+            setTextColor(0xFF71717A.toInt())
+            setPadding(0, 0, 0, (10 * d).toInt())
+        })
         val input = EditText(this).apply {
             hint = "https://.../index.pb"
+            setTextColor(0xFFFAFAFA.toInt())
+            setHintTextColor(0xFF52525B.toInt())
+            setBackgroundResource(R.drawable.bg_input)
+            textSize = 12.5f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
             setSingleLine(true)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * d).toInt() }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Add Repo URL")
-            .setView(input)
-            .setPositiveButton("Add") { _, _ ->
-                val url = input.text?.toString()?.trim().orEmpty()
-                if (url.startsWith("http")) {
-                    ExtensionRepoClient.addRepo(this, url)
-                    cachedRepoExtensions = emptyList()
-                    loadRepoExtensionsIfNeeded(forceRefresh = true)
-                    Toast.makeText(this, "Repo added — loading extensions...", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Enter a valid http(s) URL", Toast.LENGTH_SHORT).show()
+        body.addView(input)
+        lateinit var dialog: android.app.Dialog
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+            addView(Button(this@MainActivity).apply {
+                text = "CANCEL"
+                textSize = 10.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(0xFFA1A1AA.toInt())
+                setBackgroundResource(R.drawable.bg_btn)
+                minWidth = 0
+                setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (40 * d).toInt()).apply {
+                    marginEnd = (8 * d).toInt()
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                setOnClickListener { dialog.dismiss() }
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "ADD"
+                textSize = 10.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(0xFF000000.toInt())
+                setBackgroundResource(R.drawable.bg_btn_primary)
+                minWidth = 0
+                setPadding((16 * d).toInt(), 0, (16 * d).toInt(), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (40 * d).toInt())
+                setOnClickListener {
+                    val url = input.text?.toString()?.trim().orEmpty()
+                    if (url.startsWith("http")) {
+                        ExtensionRepoClient.addRepo(this@MainActivity, url)
+                        cachedRepoExtensions = emptyList()
+                        loadRepoExtensionsIfNeeded(forceRefresh = true)
+                        Toast.makeText(this@MainActivity, "Repo added — loading extensions...", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Enter a valid http(s) URL", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
+        body.addView(btnRow)
+        dialog = UiSheet.createBottomSheet(this, body)
+        dialog.show()
+        input.post { showKeyboard(input) }
     }
 
     private fun downloadAndInstall(item: RepoExtensionItem) {
@@ -1148,6 +1306,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkLibraryUpdates() {
+        swipeRefreshLibrary.isRefreshing = false
         if (isUpdatingLibrary) {
             Toast.makeText(this, "Update already running...", Toast.LENGTH_SHORT).show()
             return
@@ -1161,13 +1320,17 @@ class MainActivity : AppCompatActivity() {
         tvUpdateBanner.visibility = View.VISIBLE
         tvUpdateBanner.text = "Updating library: 0/$total..."
         executor.execute {
-            val summary = LibraryUpdater.updateAllBlocking(applicationContext) { done, count ->
-                runOnUiThread {
-                    tvUpdateBanner.text = "Updating library: $done/$count..."
+            val summary = try {
+                LibraryUpdater.updateAllBlocking(applicationContext) { done, count ->
+                    runOnUiThread {
+                        tvUpdateBanner.text = "Updating library: $done/$count..."
+                    }
                 }
+            } finally {
+                isUpdatingLibrary = false
             }
-            isUpdatingLibrary = false
             runOnUiThread {
+                swipeRefreshLibrary.isRefreshing = false
                 tvUpdateBanner.visibility = View.GONE
                 refreshUi()
                 val msg = buildString {
@@ -1181,8 +1344,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        ExtensionHost.listInstalled(this, forceRefresh = true)
         refreshUi()
+        val force = hasResumedOnce
+        hasResumedOnce = true
+        ExtensionHost.refreshAsync(applicationContext, forceRefresh = force) { _, changed ->
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && (changed || currentTab == Tab.BROWSE)) {
+                    refreshUi()
+                }
+            }
+        }
         if (currentTab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
     }
 
@@ -1193,28 +1364,161 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun exitBrowseGlobalSearch() {
+        globalSearchToken.incrementAndGet()
+        globalSearchActive = false
+        tvUpdateBanner.visibility = View.GONE
+        if (rvBrowseTab.layoutManager is GridLayoutManager) {
+            rvBrowseTab.layoutManager = LinearLayoutManager(this)
+        }
+        if (rvBrowseTab.adapter !== browseAdapter) {
+            rvBrowseTab.adapter = browseAdapter
+        }
+    }
+
+    private fun openSearch() {
+        if (currentTab == Tab.MORE) return
+        searchOpen = true
+        refreshUi()
+        etMainSearch.post { showKeyboard(etMainSearch) }
+    }
+
+    private fun closeSearch() {
+        searchOpen = false
+        searchQuery = ""
+        etMainSearch.setText("")
+        btnGlobalSearchCta.visibility = View.GONE
+        if (globalSearchActive || currentTab == Tab.BROWSE) {
+            exitBrowseGlobalSearch()
+        }
+        hideLibExtHits()
+        etMainSearch.clearFocus()
+        hideKeyboard(etMainSearch)
+        refreshUi()
+    }
+
+    private fun resumeLastUnfinishedHistory() {
+        val history = ProgressStore.loadAll(this).values.sortedByDescending { it.updatedAt }
+        if (history.isEmpty()) {
+            Toast.makeText(this, "No reading history yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val libMap = LibraryStore.loadAll(this)
+        fun isProgressChapterRead(item: ReadingProgress, lib: LibraryEntry?): Boolean {
+            if (lib == null) return false
+            val tmp = eu.kanade.tachiyomi.source.model.SChapter.create().apply {
+                url = item.chapterUrl
+                name = item.chapter
+                chapter_number = -1f
+            }
+            return SourceChapterFetcher.isChapterRead(tmp, lib.readChapterUrls, lib.readChapterKeys)
+        }
+
+        val unfinished = history.firstOrNull { !isProgressChapterRead(it, libMap[it.id]) }
+        if (unfinished != null) {
+            resumeExactHistoryItem(unfinished, libMap[unfinished.id])
+            return
+        }
+
+        val nextWithUnread = history.firstOrNull { (libMap[it.id]?.unreadCount ?: 0) > 0 }
+        if (nextWithUnread != null) {
+            openHistoryItem(nextWithUnread, autoResume = true)
+            return
+        }
+
+        Toast.makeText(this, "All recent chapters are finished", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resumeExactHistoryItem(item: ReadingProgress, lib: LibraryEntry?) {
+        val srcId = if (item.sourceId != -1L) item.sourceId else (lib?.sourceId ?: -1L)
+        val srcName = item.sourceName.ifBlank { lib?.sourceName.orEmpty() }
+        val mUrl = item.mangaUrl.ifBlank { lib?.mangaUrl.orEmpty() }
+        val thumb = item.thumbnailUrl ?: lib?.thumbnailUrl
+
+        if (srcId != -1L && mUrl.isNotBlank()) {
+            val cached = ChapterCache.load(this, srcId, mUrl)
+            if (cached != null && cached.chapters.isNotEmpty()) {
+                val target = cached.chapters.firstOrNull {
+                    item.chapterUrl.isNotBlank() && it.url == item.chapterUrl
+                } ?: cached.chapters.firstOrNull {
+                    ProgressStore.normalizeId(it.name) == ProgressStore.normalizeId(item.chapter)
+                }
+                if (target != null) {
+                    val realIdx = cached.chapters.indexOf(target).coerceAtLeast(0)
+                    val urls = ArrayList(cached.chapters.map { it.url })
+                    val names = ArrayList(cached.chapters.map { it.name })
+                    val memos = ArrayList(cached.chapters.map { it.memo?.toString() ?: "" })
+                    val offlineUri = ChapterDownloader.getCachedChapterUri(item.title, target.name)
+                    startActivity(Intent(this, ReaderActivity::class.java).apply {
+                        if (offlineUri != null) {
+                            putExtra(ReaderActivity.EXTRA_URI, offlineUri.toString())
+                            putExtra(ReaderActivity.EXTRA_IS_TREE, false)
+                        }
+                        putExtra(ReaderActivity.EXTRA_SOURCE_ID, srcId)
+                        putExtra(ReaderActivity.EXTRA_SOURCE_NAME, srcName)
+                        putExtra(ReaderActivity.EXTRA_MANGA_URL, mUrl)
+                        putExtra(ReaderActivity.EXTRA_MANGA_THUMB, thumb ?: "")
+                        putExtra(ReaderActivity.EXTRA_CHAPTER_URL, target.url)
+                        putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, target.name)
+                        putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, target.memo?.toString() ?: "")
+                        putExtra(ReaderActivity.EXTRA_MANGA_TITLE, item.title)
+                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
+                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
+                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                        putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
+                        putExtra(ReaderActivity.EXTRA_FROM_DETAIL, false)
+                    })
+                    return
+                }
+            }
+        } else if (!item.localUri.isNullOrBlank()) {
+            startActivity(Intent(this, ReaderActivity::class.java).apply {
+                putExtra(ReaderActivity.EXTRA_URI, item.localUri)
+                putExtra(ReaderActivity.EXTRA_IS_TREE, false)
+                putExtra(ReaderActivity.EXTRA_MANGA_TITLE, item.title)
+                putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, item.chapter)
+            })
+            return
+        }
+
+        openHistoryItem(item, autoResume = true)
+    }
+
     private fun switchTab(tab: Tab) {
-        if (currentTab != tab) {
-            currentTab = tab
-            if (tab != Tab.BROWSE && globalSearchActive) {
-                globalSearchActive = false
-                rvBrowseTab.adapter = browseAdapter
+        if (currentTab == tab) {
+            when (tab) {
+                Tab.LIBRARY -> if (selectedLibraryIds.isEmpty() && rvLibrary.canScrollVertically(-1)) {
+                    rvLibrary.smoothScrollToPosition(0)
+                }
+                Tab.HISTORY -> if (rvRecent.canScrollVertically(-1)) {
+                    rvRecent.smoothScrollToPosition(0)
+                }
+                Tab.BROWSE -> if (rvBrowseTab.canScrollVertically(-1)) {
+                    rvBrowseTab.smoothScrollToPosition(0)
+                }
+                Tab.MORE -> Unit
             }
-            if (tab != Tab.LIBRARY) {
-                hideLibExtHits()
-                selectedLibraryIds.clear()
-                lastLibSelectedPos = -1
-            }
-            if (searchOpen && tab == Tab.MORE) {
-                etMainSearch.clearFocus()
-                hideKeyboard(etMainSearch)
-            }
+            return
+        }
+        currentTab = tab
+        if (tab != Tab.BROWSE && globalSearchActive) {
+            exitBrowseGlobalSearch()
+        }
+        if (tab != Tab.LIBRARY) {
+            hideLibExtHits()
+            selectedLibraryIds.clear()
+            lastLibSelectedPos = -1
+        }
+        if (searchOpen && tab == Tab.MORE) {
+            etMainSearch.clearFocus()
+            hideKeyboard(etMainSearch)
         }
         refreshUi()
         if (tab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
     }
 
     private fun refreshBackupStatus() {
+        if (panelMore == null) return
         tvStorageStatus.text = if (StorageManager.hasStorageFolder(this)) {
             "${StorageManager.getStorageLabel(this)} · autobackup/ & downloads/"
         } else {
@@ -1233,6 +1537,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshAppUpdateStatus() {
+        if (panelMore == null) return
         val pending = AppUpdateChecker.pendingRelease
         tvAppUpdateStatus.text = if (pending != null) {
             "Update available: ${pending.tagName} (current v${BuildConfig.VERSION_NAME})"
@@ -1344,17 +1649,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshCacheStatus() {
+        if (panelMore == null) return
         val appCtx = applicationContext
         executor.execute {
             val bytes = ImageCache.cacheSizeBytes(appCtx)
             val mb = bytes / (1024.0 * 1024.0)
             runOnUiThread {
-                tvCacheStatus.text = "Image & page cache: %.1f MB".format(Locale.ENGLISH, mb)
+                tvCacheStatus.text = "Image & page cache: %.1f MB / ${ImageCache.TOTAL_CAP_MB} MB".format(Locale.ENGLISH, mb)
             }
         }
     }
 
     private fun refreshAutoUpdateStatus() {
+        if (panelMore == null) return
         val enabled = LibraryUpdater.isAutoUpdateEnabled(this)
         btnToggleAutoUpdate.text = "Auto-update library (24h): ${if (enabled) "ON" else "OFF"}"
         val lastMs = LibraryUpdater.getLastAutoUpdateMs(this)
@@ -1381,10 +1688,10 @@ class MainActivity : AppCompatActivity() {
         styleTab(Tab.MORE, ivTabMore)
 
         val selectingLib = currentTab == Tab.LIBRARY && selectedLibraryIds.isNotEmpty()
-        mainTopBar.visibility = if (selectingLib) View.GONE else View.VISIBLE
-        libSelectionBar.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        swipeRefreshLibrary.isEnabled = !selectingLib
+        mainTopBar.visibility = View.VISIBLE
         mainBottomNav.visibility = if (selectingLib) View.GONE else View.VISIBLE
-        libSelectionActions.visibility = if (selectingLib) View.VISIBLE else View.GONE
+        libSelectionDock.visibility = if (selectingLib) View.VISIBLE else View.GONE
         if (selectingLib) {
             tvLibSelCount.text = "${selectedLibraryIds.size} SELECTED"
         }
@@ -1392,18 +1699,27 @@ class MainActivity : AppCompatActivity() {
         panelLibrary.visibility = View.GONE
         rvRecent.visibility = View.GONE
         rvBrowseTab.visibility = View.GONE
-        panelMore.visibility = View.GONE
+        panelMore?.visibility = View.GONE
         tvEmptyState.visibility = View.GONE
 
-        btnHeaderSearch.visibility = if (currentTab == Tab.MORE) View.GONE else View.VISIBLE
-        btnHeaderAction.visibility = if (currentTab == Tab.LIBRARY) View.VISIBLE else View.GONE
-        btnHeaderAdd.visibility = if (currentTab == Tab.BROWSE) View.VISIBLE else View.GONE
-        btnHeaderWeb.visibility = if (currentTab == Tab.BROWSE) View.VISIBLE else View.GONE
-        btnHeaderMore.visibility = if (currentTab == Tab.HISTORY) View.VISIBLE else View.GONE
-        etMainSearch.visibility = if (currentTab != Tab.MORE && searchOpen) View.VISIBLE else View.GONE
+        val showSearch = currentTab != Tab.MORE && searchOpen && !selectingLib
+        mainSearchDock.visibility = if (showSearch) View.VISIBLE else View.GONE
+        mainThumbDock.visibility = if (currentTab == Tab.MORE || selectingLib || showSearch) View.GONE else View.VISIBLE
+        btnDockMore.visibility = if (currentTab == Tab.HISTORY) View.VISIBLE else View.GONE
+        btnDockSearch.visibility = View.VISIBLE
+        val libPadBottom = ((if (showSearch || selectingLib) 10 else 72) * resources.displayMetrics.density).toInt()
+        if (rvLibrary.paddingBottom != libPadBottom) {
+            rvLibrary.setPadding(rvLibrary.paddingLeft, rvLibrary.paddingTop, rvLibrary.paddingRight, libPadBottom)
+        }
+        if (selectingLib) libraryAdapter.clearExtSection()
+        val showGlobalCta = currentTab == Tab.BROWSE && showSearch && searchQuery.isNotBlank() && !globalSearchActive
+        btnGlobalSearchCta.visibility = if (showGlobalCta) View.VISIBLE else View.GONE
+        if (showGlobalCta) {
+            btnGlobalSearchCta.text = "SEARCH ALL SOURCES: \"$searchQuery\""
+        }
         etMainSearch.hint = when (currentTab) {
             Tab.HISTORY -> "Fuzzy filter history..."
-            Tab.BROWSE -> "Search installed & available extensions..."
+            Tab.BROWSE -> "Search extensions or manga..."
             else -> "Search library & extensions..."
         }
 
@@ -1424,6 +1740,7 @@ class MainActivity : AppCompatActivity() {
                     }.sortedByDescending { it.second.score }
                         .map { it.first to it.second.indices }
                 }
+                tvHeaderMeta.text = "${matched.size} TITLES"
                 displayedLibraryEntries = matched.map { it.first }
                 libraryAdapter.submit(matched)
                 panelLibrary.visibility = View.VISIBLE
@@ -1444,6 +1761,7 @@ class MainActivity : AppCompatActivity() {
                     }.sortedByDescending { it.second.score }
                         .map { it.first to it.second.indices }
                 }
+                tvHeaderMeta.text = "${matched.size} ITEMS"
                 recentAdapter.submit(matched, libMap)
                 rvRecent.visibility = View.VISIBLE
                 if (matched.isEmpty()) {
@@ -1455,7 +1773,8 @@ class MainActivity : AppCompatActivity() {
                 tvHeaderTitle.text = "Browse"
                 rvBrowseTab.visibility = View.VISIBLE
                 if (!globalSearchActive) {
-                    val installed = ExtensionHost.listInstalled(this, forceRefresh = false)
+                    val installed = ExtensionHost.getLastInstalled()
+                    tvHeaderMeta.text = "${installed.size} INSTALLED"
                     val installedPkgs = installed.map { it.pkgName }.toSet()
                     val repoByPkg = cachedRepoExtensions.associateBy { it.pkg }
 
@@ -1477,45 +1796,40 @@ class MainActivity : AppCompatActivity() {
 
                     val repos = ExtensionRepoClient.getRepos(this)
                     val availFiltered = cachedRepoExtensions.filter { it.pkg !in installedPkgs }
+                    val engAndMulti = availFiltered.filter {
+                        it.lang.equals("en", ignoreCase = true) || it.lang.equals("all", ignoreCase = true)
+                    }
+                    val combined = (if (engAndMulti.isNotEmpty()) engAndMulti else availFiltered)
+                        .distinctBy { it.pkg }
+                        .sortedBy { it.name.lowercase() }
                     when {
-                        repoLoading -> rows.add(BrowseRow.Header("LOADING REPO EXTENSIONS..."))
-                        repos.isEmpty() -> rows.add(BrowseRow.Header("TAP + ABOVE TO ADD A REPO URL (INDEX.PB)"))
-                        cachedRepoExtensions.isEmpty() -> {
-                            val err = ExtensionRepoClient.lastError ?: "EMPTY"
-                            rows.add(BrowseRow.Header("REPO LOAD FAILED: $err — TAP + TO RETRY"))
-                        }
+                        repoLoading -> rows.add(BrowseRow.Header("LOADING REPOS...", "+ REPO") { showRepoDialog() })
+                        repos.isEmpty() -> rows.add(BrowseRow.Header("NO REPO ADDED", "+ ADD REPO") { showRepoDialog() })
+                        cachedRepoExtensions.isEmpty() -> rows.add(BrowseRow.Header("REPO LOAD FAILED", "+ REPO") { showRepoDialog() })
                         searchQuery.isBlank() -> {
-                            val multi = availFiltered.filter { it.lang.equals("all", ignoreCase = true) }
-                            val english = availFiltered.filter { it.lang.equals("en", ignoreCase = true) }
-                            if (multi.isNotEmpty()) {
-                                rows.add(BrowseRow.Header("MULTI (${multi.size})"))
-                                for (item in multi) rows.add(BrowseRow.Available(item, IntArray(0)))
-                            }
-                            if (english.isNotEmpty()) {
-                                rows.add(BrowseRow.Header("ENGLISH (${english.size})"))
-                                for (item in english) rows.add(BrowseRow.Available(item, IntArray(0)))
-                            }
-                            if (multi.isEmpty() && english.isEmpty() && availFiltered.isNotEmpty()) {
-                                rows.add(BrowseRow.Header("AVAILABLE (${availFiltered.size})"))
-                                for (item in availFiltered) rows.add(BrowseRow.Available(item, IntArray(0)))
-                            }
+                            rows.add(BrowseRow.Header("AVAILABLE (${combined.size})", "+ REPO") { showRepoDialog() })
+                            for (item in combined) rows.add(BrowseRow.Available(item, IntArray(0)))
                         }
                         else -> {
-                            val availMatches = availFiltered.mapNotNull { item ->
+                            val availMatches = combined.mapNotNull { item ->
                                 val hay = "${item.name} ${ExtensionRepoClient.languageLabel(item.lang)} ${item.lang}"
                                 FuzzyMatcher.match(hay, searchQuery)?.let { m -> item to m }
                             }.sortedByDescending { it.second.score }
                                 .map { it.first to FuzzyMatcher.match(it.first.name, searchQuery)?.indices.orEmptyArray() }
-                            if (availMatches.isNotEmpty()) {
-                                rows.add(BrowseRow.Header("AVAILABLE (${availMatches.size})"))
-                                for ((item, idxs) in availMatches) {
-                                    rows.add(BrowseRow.Available(item, idxs))
-                                }
+                            val label = if (availMatches.isEmpty()) "NO MATCHES" else "AVAILABLE (${availMatches.size})"
+                            rows.add(BrowseRow.Header(label, "+ REPO") { showRepoDialog() })
+                            for ((item, idxs) in availMatches) {
+                                rows.add(BrowseRow.Available(item, idxs))
                             }
                         }
                     }
 
-                    rvBrowseTab.adapter = browseAdapter
+                    if (rvBrowseTab.layoutManager is GridLayoutManager) {
+                        rvBrowseTab.layoutManager = LinearLayoutManager(this)
+                    }
+                    if (rvBrowseTab.adapter !== browseAdapter) {
+                        rvBrowseTab.adapter = browseAdapter
+                    }
                     browseAdapter.submit(rows)
                     if (rows.isEmpty()) {
                         tvEmptyState.text = getString(R.string.empty_extensions)
@@ -1525,7 +1839,8 @@ class MainActivity : AppCompatActivity() {
             }
             Tab.MORE -> {
                 tvHeaderTitle.text = "More"
-                panelMore.visibility = View.VISIBLE
+                tvHeaderMeta.text = "V${BuildConfig.VERSION_NAME}"
+                ensureMorePanelInflated().visibility = View.VISIBLE
                 refreshBackupStatus()
                 refreshAutoUpdateStatus()
                 refreshAppUpdateStatus()
@@ -1551,64 +1866,228 @@ class MainActivity : AppCompatActivity() {
         private val isSelected: (LibraryEntry) -> Boolean,
         private val onClick: (LibraryEntry, Int) -> Unit,
         private val onPlayClick: (LibraryEntry) -> Unit,
-        private val onLongClick: (LibraryEntry, Int) -> Unit
-    ) : RecyclerView.Adapter<LibraryAdapter.VH>() {
+        private val onLongClick: (LibraryEntry, Int) -> Unit,
+        private val onExtHitClick: (GlobalSearchHit) -> Unit
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        companion object {
+            const val TYPE_LIBRARY = 0
+            const val TYPE_EXT_HEADER = 1
+            const val TYPE_EXT_HIT = 2
+        }
 
         private var items: List<Pair<LibraryEntry, IntArray>> = emptyList()
+        private var lastSelSnap: Set<String> = emptySet()
+        private var extHeader: String? = null
+        private var extHits: List<GlobalSearchHit> = emptyList()
+        private var extQuery: String = ""
+        private var allLibraryIds: Set<String> = emptySet()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemViewType(position: Int): Int = when {
+            position < items.size -> TYPE_LIBRARY
+            extHeader != null && position == items.size -> TYPE_EXT_HEADER
+            else -> TYPE_EXT_HIT
+        }
+
+        override fun getItemId(position: Int): Long = when (getItemViewType(position)) {
+            TYPE_LIBRARY -> (1L shl 56) or (items[position].first.id.hashCode().toLong() and 0xFFFFFFFFL)
+            TYPE_EXT_HEADER -> (2L shl 56) or (extHeader.hashCode().toLong() and 0xFFFFFFFFL)
+            else -> {
+                val idx = position - items.size - (if (extHeader != null) 1 else 0)
+                (3L shl 56) or ((extHits[idx].sourceId.toString() + extHits[idx].manga.url).hashCode().toLong() and 0xFFFFFFFFL)
+            }
+        }
 
         fun submit(newItems: List<Pair<LibraryEntry, IntArray>>) {
+            val selSnap = if (isSelecting()) newItems.mapNotNull { (e, _) -> if (isSelected(e)) e.id else null }.toSet() else emptySet()
+            val unchanged = items.size == newItems.size &&
+                selSnap == lastSelSnap &&
+                items.indices.all { i ->
+                    items[i].first == newItems[i].first && items[i].second.contentEquals(newItems[i].second)
+                }
+            if (unchanged) return
             items = newItems
+            lastSelSnap = selSnap
             notifyDataSetChanged()
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_library_card, parent, false)
-            return VH(view)
+        fun submitExtSection(header: String?, hits: List<GlobalSearchHit>, query: String, libIds: Set<String>) {
+            extHeader = header
+            extHits = hits
+            extQuery = query
+            allLibraryIds = libIds
+            notifyDataSetChanged()
         }
 
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val (item, indices) = items[position]
-            val selected = isSelected(item)
-            holder.title.text = FuzzyMatcher.highlight(item.title, indices)
-            holder.unread.visibility = if (item.unreadCount > 0) View.VISIBLE else View.GONE
-            holder.unread.text = item.unreadCount.toString()
-            holder.playBtn.visibility = if (isSelecting()) View.GONE else View.VISIBLE
-            holder.playBtn.setOnClickListener { onPlayClick(item) }
-            holder.selectedOverlay.visibility = if (selected) View.VISIBLE else View.GONE
-            holder.checkBadge.visibility = if (selected) View.VISIBLE else View.GONE
+        fun clearExtSection() {
+            if (extHeader == null && extHits.isEmpty()) return
+            extHeader = null
+            extHits = emptyList()
+            extQuery = ""
+            notifyDataSetChanged()
+        }
 
-            holder.cover.tag = item.thumbnailUrl
-            val thumb = item.thumbnailUrl
-            val memBmp = if (!thumb.isNullOrBlank()) ImageCache.getMemoryCover(thumb) else null
-            if (memBmp != null) {
-                holder.cover.setImageBitmap(memBmp)
-            } else {
-                holder.cover.setImageBitmap(null)
-                if (!thumb.isNullOrBlank()) {
-                    val ctx = holder.itemView.context.applicationContext
-                    executor.execute {
-                        if (holder.cover.tag != thumb) return@execute
-                        val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
-                        val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
-                        val headers = runCatching { httpSrc?.headers }.getOrNull()
-                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
-                        holder.cover.post {
-                            if (holder.cover.tag == thumb && bmp != null) {
-                                holder.cover.setImageBitmap(bmp)
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inf = LayoutInflater.from(parent.context)
+            return when (viewType) {
+                TYPE_LIBRARY -> VH(inf.inflate(R.layout.item_library_card, parent, false))
+                TYPE_EXT_HEADER -> {
+                    val tv = inf.inflate(R.layout.item_section_header, parent, false) as TextView
+                    val padH = (6 * parent.resources.displayMetrics.density).toInt()
+                    tv.setPadding(padH, tv.paddingTop, padH, tv.paddingBottom)
+                    HeaderVH(tv)
+                }
+                else -> {
+                    val v = inf.inflate(R.layout.item_library_card, parent, false)
+                    ExtHitVH(v)
+                }
+            }
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (holder) {
+                is HeaderVH -> holder.title.text = extHeader.orEmpty()
+                is ExtHitVH -> {
+                    val idx = position - items.size - (if (extHeader != null) 1 else 0)
+                    val hit = extHits[idx]
+                    val indices = FuzzyMatcher.match(hit.manga.title, extQuery)?.indices ?: IntArray(0)
+                    holder.title.text = FuzzyMatcher.highlight(hit.manga.title, indices)
+                    val inLib = ProgressStore.normalizeId(hit.manga.title) in allLibraryIds
+                    if (inLib) {
+                        holder.unread.visibility = View.VISIBLE
+                        holder.unread.text = "SAVED"
+                        holder.cover.alpha = 0.4f
+                        holder.title.alpha = 0.6f
+                    } else {
+                        holder.unread.visibility = View.GONE
+                        holder.cover.alpha = 1.0f
+                        holder.title.alpha = 1.0f
+                    }
+                    val thumb = hit.manga.thumbnail_url
+                    holder.cover.tag = thumb
+                    val memBmp = if (!thumb.isNullOrBlank()) ImageCache.getMemoryCover(thumb) else null
+                    if (memBmp != null) {
+                        holder.cover.setImageBitmap(memBmp)
+                    } else {
+                        holder.cover.setImageBitmap(null)
+                        if (!thumb.isNullOrBlank()) {
+                            val ctx = holder.itemView.context.applicationContext
+                            executor.execute {
+                                if (holder.cover.tag != thumb) return@execute
+                                val bmp = ImageCache.loadCoverBitmapLazy(ctx, thumb, 360) {
+                                    val httpSrc = ExtensionHost.getHttpSource(hit.sourceId, ctx, hit.sourceName)
+                                    val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                                    val headers = runCatching { httpSrc?.headers }.getOrNull()
+                                    client to headers
+                                }
+                                holder.cover.post {
+                                    if (holder.cover.tag == thumb && bmp != null) holder.cover.setImageBitmap(bmp)
+                                }
                             }
                         }
                     }
+                    ChapterPrefetcher.attachTouchPrefetch(holder.itemView) {
+                        val ctx = holder.itemView.context.applicationContext
+                        ChapterPrefetcher.prefetchIfNeeded(
+                            context = ctx,
+                            sourceProvider = { ExtensionHost.getSource(hit.sourceId, ctx, hit.sourceName) },
+                            sourceId = hit.sourceId,
+                            manga = hit.manga
+                        )
+                    }
+                    holder.itemView.setOnClickListener { onExtHitClick(hit) }
                 }
-            }
-            holder.itemView.setOnClickListener { onClick(item, position) }
-            holder.itemView.setOnLongClickListener {
-                onLongClick(item, position)
-                true
+                is VH -> {
+                    val (item, indices) = items[position]
+                    val selected = isSelected(item)
+                    holder.title.text = FuzzyMatcher.highlight(item.title, indices)
+                    holder.unread.visibility = if (item.unreadCount > 0) View.VISIBLE else View.GONE
+                    holder.unread.text = item.unreadCount.toString()
+                    holder.playBtn.visibility = if (isSelecting()) View.GONE else View.VISIBLE
+                    holder.playBtn.setOnClickListener { onPlayClick(item) }
+                    holder.selectedOverlay.visibility = if (selected) View.VISIBLE else View.GONE
+                    holder.checkBadge.visibility = if (selected) View.VISIBLE else View.GONE
+
+                    holder.cover.tag = item.thumbnailUrl
+                    val thumb = item.thumbnailUrl
+                    val memBmp = if (!thumb.isNullOrBlank()) ImageCache.getMemoryCover(thumb) else null
+                    if (memBmp != null) {
+                        holder.cover.setImageBitmap(memBmp)
+                    } else {
+                        holder.cover.setImageBitmap(null)
+                        if (!thumb.isNullOrBlank()) {
+                            val ctx = holder.itemView.context.applicationContext
+                            executor.execute {
+                                if (holder.cover.tag != thumb) return@execute
+                                val bmp = ImageCache.loadCoverBitmapLazy(ctx, thumb, 480) {
+                                    val httpSrc = ExtensionHost.getHttpSource(item.sourceId, ctx, item.sourceName)
+                                    val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                                    val headers = runCatching { httpSrc?.headers }.getOrNull()
+                                    client to headers
+                                }
+                                holder.cover.post {
+                                    if (holder.cover.tag == thumb && bmp != null) {
+                                        holder.cover.setImageBitmap(bmp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ChapterPrefetcher.attachTouchPrefetch(
+                        view = holder.itemView,
+                        isEnabled = { !isSelecting() }
+                    ) {
+                        val ctx = holder.itemView.context.applicationContext
+                        val m = SManga.create().apply {
+                            url = item.mangaUrl
+                            title = item.title
+                            thumbnail_url = item.thumbnailUrl
+                        }
+                        ChapterPrefetcher.prefetchIfNeeded(
+                            context = ctx,
+                            sourceProvider = { ExtensionHost.getSource(item.sourceId, ctx, item.sourceName) },
+                            sourceId = item.sourceId,
+                            manga = m,
+                            readUrls = item.readChapterUrls,
+                            readKeys = item.readChapterKeys
+                        )
+                    }
+                    holder.itemView.setOnClickListener { onClick(item, position) }
+                    holder.itemView.setOnLongClickListener {
+                        onLongClick(item, position)
+                        true
+                    }
+                }
             }
         }
 
-        override fun getItemCount(): Int = items.size
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            if (holder is VH || holder is ExtHitVH) {
+                ChapterPrefetcher.cancelPending(holder.itemView)
+            }
+        }
+
+        override fun getItemCount(): Int = items.size + (if (extHeader != null) 1 else 0) + extHits.size
+
+        class HeaderVH(val title: TextView) : RecyclerView.ViewHolder(title)
+
+        class ExtHitVH(view: View) : RecyclerView.ViewHolder(view) {
+            val cover: ImageView = view.findViewById(R.id.ivCardCover)
+            val unread: TextView = view.findViewById(R.id.tvCardUnread)
+            val title: TextView = view.findViewById(R.id.tvCardTitle)
+            init {
+                val d = view.resources.displayMetrics.density
+                cover.layoutParams = cover.layoutParams.apply { height = (176 * d).toInt() }
+                title.textSize = 11.5f
+                view.findViewById<View>(R.id.btnCardPlay).visibility = View.GONE
+                view.findViewById<View>(R.id.viewCardSelected).visibility = View.GONE
+                view.findViewById<View>(R.id.tvCardCheck).visibility = View.GONE
+            }
+        }
 
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val cover: ImageView = view.findViewById(R.id.ivCardCover)
@@ -1627,11 +2106,21 @@ class MainActivity : AppCompatActivity() {
         private val onLongClick: (ReadingProgress) -> Unit
     ) : RecyclerView.Adapter<RecentAdapter.VH>() {
 
+        companion object {
+            private val TRAILING_ZERO_REGEX = Regex("(\\d+)\\.0\\b")
+        }
+
         private var items: List<Pair<ReadingProgress, IntArray>> = emptyList()
         private var libMap: Map<String, LibraryEntry> = emptyMap()
 
         private val dateFmt = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
         private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long = items[position].first.id.hashCode().toLong()
 
         fun submit(newItems: List<Pair<ReadingProgress, IntArray>>, library: Map<String, LibraryEntry>) {
             items = newItems
@@ -1650,7 +2139,7 @@ class MainActivity : AppCompatActivity() {
             val lib = libMap[item.id]
             holder.title.text = FuzzyMatcher.highlight(item.title, indices)
 
-            val chText = item.chapter.trim().replace(Regex("(\\d+)\\.0\\b"), "$1")
+            val chText = item.chapter.trim().replace(TRAILING_ZERO_REGEX, "$1")
             val formattedCh = if (
                 chText.startsWith("ch", ignoreCase = true) ||
                 chText.startsWith("ep", ignoreCase = true) ||
@@ -1676,10 +2165,12 @@ class MainActivity : AppCompatActivity() {
                     val srcName = item.sourceName.ifBlank { lib?.sourceName.orEmpty() }
                     executor.execute {
                         if (holder.cover.tag != thumb) return@execute
-                        val httpSrc = ExtensionHost.getHttpSource(srcId, ctx, srcName)
-                        val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
-                        val headers = runCatching { httpSrc?.headers }.getOrNull()
-                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
+                        val bmp = ImageCache.loadCoverBitmapLazy(ctx, thumb, 240) {
+                            val httpSrc = ExtensionHost.getHttpSource(srcId, ctx, srcName)
+                            val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                            val headers = runCatching { httpSrc?.headers }.getOrNull()
+                            client to headers
+                        }
                         holder.cover.post {
                             if (holder.cover.tag == thumb && bmp != null) holder.cover.setImageBitmap(bmp)
                         }
@@ -1714,7 +2205,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private sealed class BrowseRow {
-        data class Header(val title: String) : BrowseRow()
+        data class Header(
+            val title: String,
+            val actionLabel: String? = null,
+            val onAction: (() -> Unit)? = null
+        ) : BrowseRow()
         data class Installed(
             val ext: InstalledExtension,
             val indices: IntArray,
@@ -1727,9 +2222,9 @@ class MainActivity : AppCompatActivity() {
         private val executor: java.util.concurrent.ExecutorService,
         private val onExtClick: (InstalledExtension) -> Unit,
         private val onSettingsClick: (InstalledExtension) -> Unit,
-        private val onUninstallClick: (InstalledExtension) -> Unit,
         private val onInstallClick: (RepoExtensionItem) -> Unit,
-        private val onWebClick: (String) -> Unit
+        private val onInstalledMoreClick: (InstalledExtension, RepoExtensionItem?) -> Unit,
+        private val onAvailableMoreClick: (RepoExtensionItem) -> Unit
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         companion object {
@@ -1739,6 +2234,16 @@ class MainActivity : AppCompatActivity() {
 
         private var rows: List<BrowseRow> = emptyList()
         private val pkgIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long = when (val row = rows[position]) {
+            is BrowseRow.Header -> (1L shl 56) or (row.title.hashCode().toLong() and 0xFFFFFFFFL)
+            is BrowseRow.Installed -> (2L shl 56) or (row.ext.pkgName.hashCode().toLong() and 0xFFFFFFFFL)
+            is BrowseRow.Available -> (3L shl 56) or (row.item.pkg.hashCode().toLong() and 0xFFFFFFFFL)
+        }
 
         fun submit(newRows: List<BrowseRow>) {
             rows = newRows
@@ -1753,7 +2258,45 @@ class MainActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val inf = LayoutInflater.from(parent.context)
             return if (viewType == TYPE_HEADER) {
-                HeaderVH(inf.inflate(R.layout.item_section_header, parent, false))
+                val ctx = parent.context
+                val d = ctx.resources.displayMetrics.density
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    layoutParams = RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                    setPadding((4 * d).toInt(), (14 * d).toInt(), (4 * d).toInt(), (6 * d).toInt())
+                }
+                val tv = TextView(ctx).apply {
+                    textSize = 10.5f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    letterSpacing = 0.14f
+                    isAllCaps = true
+                    setTextColor(0xFFA1A1AA.toInt())
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btn = Button(ctx).apply {
+                    textSize = 10f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(0xFFFAFAFA.toInt())
+                    setBackgroundResource(R.drawable.bg_btn)
+                    minWidth = 0
+                    setPadding((10 * d).toInt(), 0, (10 * d).toInt(), 0)
+                    visibility = View.GONE
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        (32 * d).toInt()
+                    )
+                }
+                row.addView(tv)
+                row.addView(btn)
+                HeaderVH(row, tv, btn)
             } else {
                 ExtVH(inf.inflate(R.layout.item_extension, parent, false))
             }
@@ -1761,7 +2304,18 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             when (val row = rows[position]) {
-                is BrowseRow.Header -> (holder as HeaderVH).title.text = row.title
+                is BrowseRow.Header -> {
+                    val h = holder as HeaderVH
+                    h.title.text = row.title
+                    if (row.actionLabel != null && row.onAction != null) {
+                        h.actionBtn.text = row.actionLabel
+                        h.actionBtn.visibility = View.VISIBLE
+                        h.actionBtn.setOnClickListener { row.onAction.invoke() }
+                    } else {
+                        h.actionBtn.visibility = View.GONE
+                        h.actionBtn.setOnClickListener(null)
+                    }
+                }
                 is BrowseRow.Installed -> {
                     val h = holder as ExtVH
                     val ext = row.ext
@@ -1779,22 +2333,30 @@ class MainActivity : AppCompatActivity() {
                     }
                     h.icon.setImageDrawable(icon)
                     h.icon.tag = ext.pkgName
-                    h.btnWeb.visibility = View.GONE
                     val repoMatch = row.repoMatch
-                    if (repoMatch != null && repoMatch.versionCode > ext.versionCode) {
-                        h.btnInstall.visibility = View.VISIBLE
-                        h.btnInstall.setOnClickListener { onInstallClick(repoMatch) }
-                    } else {
-                        h.btnInstall.visibility = View.GONE
-                    }
                     val hasSettings = ext.sources.any { it is ConfigurableSource }
-                    h.btnSettings.visibility = if (hasSettings) View.VISIBLE else View.GONE
-                    h.btnSettings.setOnClickListener { onSettingsClick(ext) }
-                    h.btnUninstall.visibility = View.VISIBLE
-                    h.btnUninstall.setOnClickListener { onUninstallClick(ext) }
+                    when {
+                        repoMatch != null && repoMatch.versionCode > ext.versionCode -> {
+                            h.btnPrimary.visibility = View.VISIBLE
+                            h.btnPrimary.setImageResource(R.drawable.ic_download)
+                            h.btnPrimary.contentDescription = "Update"
+                            h.btnPrimary.setColorFilter(0xFFFAFAFA.toInt())
+                            h.btnPrimary.setOnClickListener { onInstallClick(repoMatch) }
+                        }
+                        hasSettings -> {
+                            h.btnPrimary.visibility = View.VISIBLE
+                            h.btnPrimary.setImageResource(R.drawable.ic_settings)
+                            h.btnPrimary.contentDescription = "Settings"
+                            h.btnPrimary.setColorFilter(0xFFFAFAFA.toInt())
+                            h.btnPrimary.setOnClickListener { onSettingsClick(ext) }
+                        }
+                        else -> h.btnPrimary.visibility = View.GONE
+                    }
+                    h.btnMore.visibility = View.VISIBLE
+                    h.btnMore.setOnClickListener { onInstalledMoreClick(ext, repoMatch) }
                     h.itemView.setOnClickListener { onExtClick(ext) }
                     h.itemView.setOnLongClickListener {
-                        onSettingsClick(ext)
+                        onInstalledMoreClick(ext, repoMatch)
                         true
                     }
                 }
@@ -1808,14 +2370,18 @@ class MainActivity : AppCompatActivity() {
                         item.version + repoTag,
                         if (item.nsfw) "18+" else null
                     ).joinToString(" · ")
-                    h.btnWeb.visibility = if (item.baseUrl.isNotBlank()) View.VISIBLE else View.GONE
-                    h.btnWeb.setOnClickListener { onWebClick(item.baseUrl) }
-                    h.btnSettings.visibility = View.GONE
-                    h.btnUninstall.visibility = View.GONE
-                    h.btnInstall.visibility = View.VISIBLE
-                    h.btnInstall.setOnClickListener { onInstallClick(item) }
+                    h.btnPrimary.visibility = View.VISIBLE
+                    h.btnPrimary.setImageResource(R.drawable.ic_download)
+                    h.btnPrimary.contentDescription = "Install"
+                    h.btnPrimary.setColorFilter(0xFFFAFAFA.toInt())
+                    h.btnPrimary.setOnClickListener { onInstallClick(item) }
+                    h.btnMore.visibility = if (item.baseUrl.isNotBlank()) View.VISIBLE else View.GONE
+                    h.btnMore.setOnClickListener { onAvailableMoreClick(item) }
                     h.itemView.setOnClickListener { onInstallClick(item) }
-                    h.itemView.setOnLongClickListener(null)
+                    h.itemView.setOnLongClickListener {
+                        onAvailableMoreClick(item)
+                        true
+                    }
 
                     h.icon.tag = item.iconUrl
                     val mem = if (item.iconUrl.isNotBlank()) ImageCache.getMemoryCover(item.iconUrl) else null
@@ -1840,18 +2406,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        class HeaderVH(view: View) : RecyclerView.ViewHolder(view) {
-            val title: TextView = view.findViewById(R.id.tvSectionHeader)
-        }
+        class HeaderVH(view: View, val title: TextView, val actionBtn: Button) : RecyclerView.ViewHolder(view)
 
         class ExtVH(view: View) : RecyclerView.ViewHolder(view) {
             val icon: ImageView = view.findViewById(R.id.ivExtIcon)
             val name: TextView = view.findViewById(R.id.tvExtName)
             val meta: TextView = view.findViewById(R.id.tvExtMeta)
-            val btnWeb: ImageButton = view.findViewById(R.id.btnExtWeb)
-            val btnSettings: ImageButton = view.findViewById(R.id.btnExtSettings)
-            val btnUninstall: ImageButton = view.findViewById(R.id.btnExtUninstall)
-            val btnInstall: ImageButton = view.findViewById(R.id.btnExtInstall)
+            val btnPrimary: ImageButton = view.findViewById(R.id.btnExtPrimary)
+            val btnMore: ImageButton = view.findViewById(R.id.btnExtMore)
         }
     }
 
@@ -1876,7 +2438,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_history, parent, false)
+                .inflate(R.layout.item_library_card, parent, false)
             return VH(view)
         }
 
@@ -1884,7 +2446,8 @@ class MainActivity : AppCompatActivity() {
             val hit = items[position]
             val indices = FuzzyMatcher.match(hit.manga.title, query)?.indices ?: IntArray(0)
             holder.title.text = FuzzyMatcher.highlight(hit.manga.title, indices)
-            holder.meta.text = hit.sourceName
+            holder.unread.visibility = View.VISIBLE
+            holder.unread.text = hit.sourceName.uppercase().take(12)
             holder.playBtn.visibility = View.GONE
             val thumb = hit.manga.thumbnail_url
             holder.cover.tag = thumb
@@ -1897,26 +2460,48 @@ class MainActivity : AppCompatActivity() {
                     val ctx = holder.itemView.context.applicationContext
                     executor.execute {
                         if (holder.cover.tag != thumb) return@execute
-                        val httpSrc = ExtensionHost.getHttpSource(hit.sourceId, ctx, hit.sourceName)
-                        val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
-                        val headers = runCatching { httpSrc?.headers }.getOrNull()
-                        val bmp = ImageCache.loadCoverBitmap(ctx, thumb, 480, client, headers)
+                        val bmp = ImageCache.loadCoverBitmapLazy(ctx, thumb, 360) {
+                            val httpSrc = ExtensionHost.getHttpSource(hit.sourceId, ctx, hit.sourceName)
+                            val client = runCatching { httpSrc?.client }.getOrNull() ?: NetworkHelper.client
+                            val headers = runCatching { httpSrc?.headers }.getOrNull()
+                            client to headers
+                        }
                         holder.cover.post {
                             if (holder.cover.tag == thumb && bmp != null) holder.cover.setImageBitmap(bmp)
                         }
                     }
                 }
             }
+            ChapterPrefetcher.attachTouchPrefetch(holder.itemView) {
+                val ctx = holder.itemView.context.applicationContext
+                ChapterPrefetcher.prefetchIfNeeded(
+                    context = ctx,
+                    sourceProvider = { ExtensionHost.getSource(hit.sourceId, ctx, hit.sourceName) },
+                    sourceId = hit.sourceId,
+                    manga = hit.manga
+                )
+            }
             holder.itemView.setOnClickListener { onClick(hit) }
+        }
+
+        override fun onViewRecycled(holder: VH) {
+            ChapterPrefetcher.cancelPending(holder.itemView)
         }
 
         override fun getItemCount(): Int = items.size
 
         class VH(view: View) : RecyclerView.ViewHolder(view) {
-            val cover: ImageView = view.findViewById(R.id.ivHistCover)
-            val title: TextView = view.findViewById(R.id.tvHistTitle)
-            val meta: TextView = view.findViewById(R.id.tvHistMeta)
-            val playBtn: ImageButton = view.findViewById(R.id.btnHistPlay)
+            val cover: ImageView = view.findViewById(R.id.ivCardCover)
+            val unread: TextView = view.findViewById(R.id.tvCardUnread)
+            val title: TextView = view.findViewById(R.id.tvCardTitle)
+            val playBtn: ImageButton = view.findViewById(R.id.btnCardPlay)
+            init {
+                val d = view.resources.displayMetrics.density
+                cover.layoutParams = cover.layoutParams.apply { height = (176 * d).toInt() }
+                title.textSize = 11.5f
+                view.findViewById<View>(R.id.viewCardSelected).visibility = View.GONE
+                view.findViewById<View>(R.id.tvCardCheck).visibility = View.GONE
+            }
         }
     }
 }

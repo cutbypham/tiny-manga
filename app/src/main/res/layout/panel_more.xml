@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panelMore"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="STORAGE LOCATION"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvStorageStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="Not set — choose a folder"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnStorageLocation"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn_primary"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.08"
+            android:text="STORAGE LOCATION"
+            android:textAllCaps="true"
+            android:textColor="#FF000000"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="BACKUP"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvBackupStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="Auto-backup every 24 hours"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnExportBackup"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="EXPORT BACKUP (.TACHIBK)"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11.5sp" />
+
+        <Button
+            android:id="@+id/btnImportBackup"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="IMPORT BACKUP (.TACHIBK)"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11.5sp" />
+
+        <Button
+            android:id="@+id/btnToggleAutoBackup"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="AUTO-BACKUP (24H): ON"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="LIBRARY UPDATES"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvAutoUpdateStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="Checks for new chapters every 24 hours"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnToggleAutoUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="AUTO-UPDATE (24H): ON"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="APP UPDATES"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvAppUpdateStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="Checks GitHub Releases for new versions"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnCheckAppUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="CHECK FOR UPDATES"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="CACHE"
+            android:textColor="#FFA1A1AA"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvCacheStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:fontFamily="monospace"
+            android:text="Image &amp; page cache: 0 MB"
+            android:textColor="#FF71717A"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnClearCache"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_btn"
+            android:fontFamily="monospace"
+            android:text="CLEAR IMAGE CACHE"
+            android:textAllCaps="true"
+            android:textColor="#FFFAFAFA"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/tvAppVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="TINY-MANGA"
+            android:textColor="#FF3F3F46"
+            android:textSize="10sp" />
+    </LinearLayout>
+</ScrollView>

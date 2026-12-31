@@ -207,6 +207,7 @@ class ExtensionsActivity : AppCompatActivity() {
             holder.meta.text = "${item.pkgName}\n${item.status}"
             holder.btnSettings.visibility = if (hasSettings) View.VISIBLE else View.GONE
             holder.btnSettings.setOnClickListener { onSettingsClick?.invoke(item) }
+            holder.btnMore.visibility = View.GONE
             holder.itemView.setOnClickListener { onClick(item) }
             holder.itemView.setOnLongClickListener {
                 onLongClick?.invoke(item)
@@ -219,7 +220,8 @@ class ExtensionsActivity : AppCompatActivity() {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val name: TextView = view.findViewById(R.id.tvExtName)
             val meta: TextView = view.findViewById(R.id.tvExtMeta)
-            val btnSettings: ImageButton = view.findViewById(R.id.btnExtSettings)
+            val btnSettings: ImageButton = view.findViewById(R.id.btnExtPrimary)
+            val btnMore: ImageButton = view.findViewById(R.id.btnExtMore)
         }
     }
 }

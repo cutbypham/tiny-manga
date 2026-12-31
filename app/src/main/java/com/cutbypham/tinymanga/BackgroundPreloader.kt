@@ -14,13 +14,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 object BackgroundPreloader {
     private val started = AtomicBoolean(false)
 
+    private fun waitWhileBusy() {
+        var waited = 0
+        while (TinyMangaApp.isReaderOrBrowseActive() && waited < 60) {
+            runCatching { Thread.sleep(1000L) }
+            waited++
+        }
+    }
+
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
-        val pool = Executors.newFixedThreadPool(2)
+        val pool = Executors.newFixedThreadPool(2, AppThreads.factory("tm-bg-preload"))
         pool.execute {
             runCatching {
                 ExtensionHost.listInstalled(appCtx, forceRefresh = false)
+                waitWhileBusy()
                 ChapterDownloader.refreshAllDownloaded(appCtx)
                 val sorted = LibraryStore.loadAll(appCtx).values.sortedWith(
                     compareBy<LibraryEntry> { if (it.unreadCount > 0) 0 else 1 }
@@ -29,6 +38,7 @@ object BackgroundPreloader {
                 )
                 val top6 = sorted.take(6)
                 for (entry in top6) {
+                    waitWhileBusy()
                     val existing = ChapterCache.load(appCtx, entry.sourceId, entry.mangaUrl)
                     if (existing != null && ChapterCache.isFresh(existing)) continue
                     val src = ExtensionHost.getSource(entry.sourceId, appCtx, entry.sourceName) ?: continue
@@ -60,6 +70,7 @@ object BackgroundPreloader {
 
                 // Pre-warm PageList + first 2 pages for top 2 titles
                 for (entry in sorted.take(2)) {
+                    waitWhileBusy()
                     val cached = ChapterCache.load(appCtx, entry.sourceId, entry.mangaUrl) ?: continue
                     val resume = SourceChapterFetcher.pickResumeChapter(cached.chapters) {
                         SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, entry.readChapterKeys)

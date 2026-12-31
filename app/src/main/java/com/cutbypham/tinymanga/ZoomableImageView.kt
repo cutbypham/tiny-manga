@@ -1,11 +1,13 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -13,9 +15,9 @@ import android.view.ScaleGestureDetector
 import android.view.View
 
 /**
- * Pure-View multi-tile page renderer supporting full-res ARGB_8888 webtoon strips,
- * viewport culling, pinch-to-zoom, double-tap zoom, smooth pan/drag with bounds
- * clamping, and 3-zone tap callbacks.
+ * Pure-View page/tile renderer supporting both single 1280px tile-per-item rows
+ * (for ultra-low GPU VRAM in vertical webtoon mode) and full multi-tile DecodedPage
+ * rendering (for paged mode / single-tile pages), with pinch/double-tap zoom.
  */
 class ZoomableImageView @JvmOverloads constructor(
     context: Context,
@@ -23,13 +25,25 @@ class ZoomableImageView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private var page: DecodedPage? = null
+    private var singleTile: Bitmap? = null
+    private var tileSrcW: Int = 0
+    private var tileSrcH: Int = 0
     private var verticalMode: Boolean = true
+    var allowItemZoom: Boolean = true
+    var placeholderLabel: String? = null
 
     val isZoomed: Boolean
         get() = currentScale > 1.01f
 
-    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF27272A.toInt()
+        textSize = 13f * resources.displayMetrics.scaledDensity
+        textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.MONOSPACE
+    }
     private val clipRect = Rect()
+    private val dstRect = RectF()
     private val zoomMatrix = Matrix()
     private val mappedRect = RectF()
     private var currentScale = 1f
@@ -97,18 +111,68 @@ class ZoomableImageView @JvmOverloads constructor(
         }
     )
 
+    fun setSingleTile(bitmap: Bitmap?, srcW: Int, srcH: Int, vertical: Boolean) {
+        if (singleTile === bitmap && page == null && tileSrcW == srcW && tileSrcH == srcH && verticalMode == vertical) {
+            return
+        }
+        page = null
+        singleTile = bitmap
+        tileSrcW = srcW
+        tileSrcH = srcH
+        verticalMode = vertical
+        allowItemZoom = !vertical
+        if (isZoomed) resetZoom()
+        updateBaseFit()
+        val needsLayout = when {
+            !vertical -> false
+            srcW > 0 && srcH > 0 && width > 0 -> {
+                val expectedH = (srcH.toLong() * width / srcW).toInt().coerceAtLeast(1)
+                height != expectedH
+            }
+            bitmap == null -> isAttachedToWindow && height != suggestedMinimumHeight.coerceAtLeast(1)
+            else -> true
+        }
+        if (needsLayout) requestLayout()
+        invalidate()
+    }
+
     fun setPage(newPage: DecodedPage?, vertical: Boolean) {
+        if (page === newPage && singleTile == null && verticalMode == vertical) return
+        singleTile = null
+        tileSrcW = 0
+        tileSrcH = 0
         page = newPage
         verticalMode = vertical
-        resetZoom()
-        requestLayout()
+        allowItemZoom = !vertical
+        if (isZoomed) resetZoom()
+        updateBaseFit()
+        val needsLayout = when {
+            !vertical -> false
+            newPage != null && width > 0 && newPage.totalWidth > 0 -> {
+                val expectedH = (newPage.totalHeight.toLong() * width / newPage.totalWidth).toInt().coerceAtLeast(1)
+                height != expectedH
+            }
+            newPage == null -> isAttachedToWindow && height != suggestedMinimumHeight.coerceAtLeast(1)
+            else -> true
+        }
+        if (needsLayout) requestLayout()
         invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateBaseFit()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val p = page
         if (verticalMode) {
+            if (tileSrcW > 0 && tileSrcH > 0) {
+                val h = (tileSrcH.toLong() * w / tileSrcW).toInt().coerceAtLeast(1)
+                setMeasuredDimension(w, h)
+                return
+            }
+            val p = page
             if (p != null && p.totalWidth > 0 && p.totalHeight > 0) {
                 val h = (p.totalHeight.toLong() * w / p.totalWidth).toInt().coerceAtLeast(1)
                 setMeasuredDimension(w, h)
@@ -121,36 +185,78 @@ class ZoomableImageView @JvmOverloads constructor(
     }
 
     private fun updateBaseFit() {
-        val p = page ?: return
-        if (width <= 0 || height <= 0 || p.totalWidth <= 0 || p.totalHeight <= 0) return
+        if (width <= 0 || height <= 0) return
+        val t = singleTile
+        val cw: Int
+        val ch: Int
+        if (t != null && !t.isRecycled) {
+            cw = t.width
+            ch = t.height
+        } else {
+            val p = page ?: return
+            cw = p.totalWidth
+            ch = p.totalHeight
+        }
+        if (cw <= 0 || ch <= 0) return
         if (verticalMode) {
-            baseScale = width.toFloat() / p.totalWidth.toFloat()
+            baseScale = width.toFloat() / cw.toFloat()
             baseDx = 0f
             baseDy = 0f
         } else {
-            val sx = width.toFloat() / p.totalWidth.toFloat()
-            val sy = height.toFloat() / p.totalHeight.toFloat()
+            val sx = width.toFloat() / cw.toFloat()
+            val sy = height.toFloat() / ch.toFloat()
             baseScale = minOf(sx, sy)
-            baseDx = (width - p.totalWidth * baseScale) / 2f
-            baseDy = (height - p.totalHeight * baseScale) / 2f
+            baseDx = (width - cw * baseScale) / 2f
+            baseDy = (height - ch * baseScale) / 2f
         }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val p = page ?: return
+        val t = singleTile
+        if (t != null) {
+            if (t.isRecycled || width <= 0 || height <= 0) return
+            if (!canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && t.config == Bitmap.Config.HARDWARE) {
+                return
+            }
+            if (verticalMode && currentScale <= 1.001f && zoomMatrix.isIdentity) {
+                dstRect.set(0f, 0f, width.toFloat(), height.toFloat())
+                canvas.drawBitmap(t, null, dstRect, tilePaint)
+                return
+            }
+            canvas.save()
+            if (currentScale > 1.001f || !zoomMatrix.isIdentity) canvas.concat(zoomMatrix)
+            if (baseDx != 0f || baseDy != 0f) canvas.translate(baseDx, baseDy)
+            canvas.scale(baseScale, baseScale)
+            canvas.drawBitmap(t, 0f, 0f, tilePaint)
+            canvas.restore()
+            return
+        }
+
+        val p = page
+        if (p == null) {
+            val label = placeholderLabel
+            if (!label.isNullOrBlank() && width > 0 && height > 0) {
+                val y = height / 2f - (placeholderPaint.descent() + placeholderPaint.ascent()) / 2f
+                canvas.drawText(label, width / 2f, y, placeholderPaint)
+            }
+            return
+        }
         if (!p.isValid || width <= 0 || height <= 0) return
-        updateBaseFit()
 
         canvas.save()
-        canvas.concat(zoomMatrix)
-        canvas.translate(baseDx, baseDy)
+        if (currentScale > 1.001f || !zoomMatrix.isIdentity) canvas.concat(zoomMatrix)
+        if (baseDx != 0f || baseDy != 0f) canvas.translate(baseDx, baseDy)
         canvas.scale(baseScale, baseScale)
 
         val hasClip = canvas.getClipBounds(clipRect)
         var y = 0f
         for (tile in p.tiles) {
             if (tile.isRecycled) continue
+            if (!canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && tile.config == Bitmap.Config.HARDWARE) {
+                y += tile.height
+                continue
+            }
             val tileBottom = y + tile.height
             if (!hasClip || (tileBottom >= clipRect.top && y <= clipRect.bottom)) {
                 canvas.drawBitmap(tile, 0f, y, tilePaint)
@@ -161,6 +267,7 @@ class ZoomableImageView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!allowItemZoom) return false
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
         val zoomed = currentScale > 1.01f
@@ -176,7 +283,17 @@ class ZoomableImageView @JvmOverloads constructor(
     }
 
     private fun clampTranslation() {
-        val p = page ?: return
+        val cw: Int
+        val ch: Int
+        val t = singleTile
+        if (t != null && !t.isRecycled) {
+            cw = t.width
+            ch = t.height
+        } else {
+            val p = page ?: return
+            cw = p.totalWidth
+            ch = p.totalHeight
+        }
         val vw = width.toFloat()
         val vh = height.toFloat()
         if (vw <= 0f || vh <= 0f) return
@@ -185,8 +302,8 @@ class ZoomableImageView @JvmOverloads constructor(
         mappedRect.set(
             baseDx,
             baseDy,
-            baseDx + p.totalWidth * baseScale,
-            baseDy + p.totalHeight * baseScale
+            baseDx + cw * baseScale,
+            baseDy + ch * baseScale
         )
         zoomMatrix.mapRect(mappedRect)
 

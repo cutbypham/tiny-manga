@@ -33,7 +33,13 @@ object LibraryStore {
     private const val FORMAT_VERSION = 1
 
     @Volatile private var memCache: Map<String, LibraryEntry>? = null
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
+
+    fun preloadAsync(context: Context) {
+        if (memCache != null) return
+        val appCtx = context.applicationContext
+        ioExecutor.execute { runCatching { loadAll(appCtx) } }
+    }
 
     fun getSyncUri(context: Context): Uri? {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -205,8 +211,8 @@ object LibraryStore {
         val snapshot = map.toMap()
         memCache = snapshot
         val appCtx = context.applicationContext
-        val json = serialize(snapshot)
         ioExecutor.execute {
+            val json = serialize(snapshot)
             writeAtomic(localFile(appCtx), json)
             val syncUri = getSyncUri(appCtx)
             if (syncUri != null) {
@@ -322,7 +328,7 @@ object LibraryStore {
         return JSONObject()
             .put("version", FORMAT_VERSION)
             .put("items", arr)
-            .toString(2) + "\n"
+            .toString()
     }
 
     private fun writeAtomic(file: File, content: String) {

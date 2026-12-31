@@ -26,6 +26,7 @@ interface ComicSource : Closeable {
     val pageCount: Int
     fun openPageStream(index: Int): InputStream?
     fun readPageBytes(index: Int): ByteArray? = openPageStream(index)?.use { it.readBytes() }
+    fun getCachedPageFile(index: Int): File? = null
 }
 
 object ComicSourceLoader {
@@ -199,7 +200,7 @@ private class CbzComicSource(context: Context, uri: Uri) : ComicSource {
     override val title: String = ComicSourceLoader.getDisplayName(context, uri)
         .replace(Regex("\\.(cbz|zip)$", RegexOption.IGNORE_CASE), "")
 
-    private val cachedArchive: File = File(context.cacheDir, "current_comic.cbz")
+    private val cachedArchive: File = File.createTempFile("comic_", ".cbz", context.cacheDir)
     private val zipFile: ZipFile
     private val entryNames: List<String>
 

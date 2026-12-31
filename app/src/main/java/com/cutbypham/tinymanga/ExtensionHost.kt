@@ -9,6 +9,9 @@ import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.online.HttpSource
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class InstalledExtension(
     val name: String,
@@ -31,30 +34,51 @@ data class InstalledExtension(
  *
  * - Zero built-in sources and zero default extension repo URLs.
  * - Uses PathClassLoader directly against the read-only installed APK (Android 14+ safe).
+ * - Incrementally caches loaded extensions by package signature to avoid redundant classloading.
  */
 object ExtensionHost {
     private const val EXTENSION_FEATURE = "tachiyomi.extension"
     private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
     private const val METADATA_NSFW = "tachiyomi.extension.nsfw"
 
-    private val sourceCache = java.util.concurrent.ConcurrentHashMap<Long, Source>()
+    private val sourceCache = ConcurrentHashMap<Long, Source>()
+    private val loadedByPkg = ConcurrentHashMap<String, Pair<String, InstalledExtension>>()
     @Volatile private var hasScanned = false
     @Volatile private var lastExtensions: List<InstalledExtension> = emptyList()
-    private val preloadStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val preloadStarted = AtomicBoolean(false)
+    private val extExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "tiny-manga-ext-host").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
 
     var pendingManga: eu.kanade.tachiyomi.source.model.SManga? = null
     var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
     var pendingChapters: List<eu.kanade.tachiyomi.source.model.SChapter> = emptyList()
 
+    fun getLastInstalled(): List<InstalledExtension> = lastExtensions
+
     fun preloadAsync(context: Context) {
         if (!preloadStarted.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
-        Thread {
+        extExecutor.execute {
             runCatching { listInstalled(appCtx, forceRefresh = false) }
-        }.apply {
-            isDaemon = true
-            name = "tiny-manga-ext-preload"
-            start()
+        }
+    }
+
+    fun refreshAsync(
+        context: Context,
+        forceRefresh: Boolean,
+        onUpdated: ((List<InstalledExtension>, Boolean) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        extExecutor.execute {
+            val prev = lastExtensions
+            val next = runCatching { listInstalled(appCtx, forceRefresh) }.getOrDefault(prev)
+            val changed = next.size != prev.size ||
+                next.map { it.pkgName to it.versionCode } != prev.map { it.pkgName to it.versionCode }
+            onUpdated?.invoke(next, changed)
         }
     }
 
@@ -105,30 +129,40 @@ object ExtensionHost {
             pm.getInstalledPackages(flags)
         }
 
+        val seenPkgs = HashSet<String>()
         val results = mutableListOf<InstalledExtension>()
         for (pkg in packages) {
             val isExt = pkg.reqFeatures?.any { it.name == EXTENSION_FEATURE } == true
             if (!isExt) continue
 
             val appInfo = pkg.applicationInfo ?: continue
-            val meta = appInfo.metaData
-            val rawClasses = meta?.getString(METADATA_SOURCE_CLASS).orEmpty()
-            val classes = rawClasses
-                .split(';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .map { if (it.startsWith(".")) "${pkg.packageName}$it" else it }
-
-            val isNsfw = (meta?.getInt(METADATA_NSFW, 0) ?: 0) == 1
-            val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
-                .getOrDefault(pkg.packageName)
-            val version = pkg.versionName ?: "?"
+            val pkgName = pkg.packageName
+            seenPkgs.add(pkgName)
             val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pkg.longVersionCode
             } else {
                 @Suppress("DEPRECATION")
                 pkg.versionCode.toLong()
             }
+            val sig = "${appInfo.sourceDir}|$versionCode|${pkg.lastUpdateTime}"
+            val cachedEntry = loadedByPkg[pkgName]
+            if (cachedEntry != null && cachedEntry.first == sig && cachedEntry.second.errorDetail == null) {
+                results.add(cachedEntry.second)
+                continue
+            }
+
+            val meta = appInfo.metaData
+            val rawClasses = meta?.getString(METADATA_SOURCE_CLASS).orEmpty()
+            val classes = rawClasses
+                .split(';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { if (it.startsWith(".")) "$pkgName$it" else it }
+
+            val isNsfw = (meta?.getInt(METADATA_NSFW, 0) ?: 0) == 1
+            val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
+                .getOrDefault(pkgName)
+            val version = pkg.versionName ?: "?"
 
             val (loadedSources, status, errorDetail) = loadExtension(
                 appInfo.sourceDir,
@@ -140,7 +174,7 @@ object ExtensionHost {
                 sourceCache[s.id] = s
             }
 
-            val pkgLang = pkg.packageName.substringAfter(".extension.", "").substringBefore('.').lowercase()
+            val pkgLang = pkgName.substringAfter(".extension.", "").substringBefore('.').lowercase()
             val distinctLangs = loadedSources.map { it.lang.lowercase() }.distinct()
             val extLang = when {
                 pkgLang == "all" || "all" in distinctLangs || distinctLangs.size > 1 -> "all"
@@ -149,21 +183,28 @@ object ExtensionHost {
                 else -> "en"
             }
 
-            results.add(
-                InstalledExtension(
-                    name = label,
-                    pkgName = pkg.packageName,
-                    versionName = version,
-                    versionCode = versionCode,
-                    lang = extLang,
-                    sourceClasses = classes,
-                    isNsfw = isNsfw,
-                    status = status,
-                    sources = loadedSources,
-                    errorDetail = errorDetail
-                )
+            val ext = InstalledExtension(
+                name = label,
+                pkgName = pkgName,
+                versionName = version,
+                versionCode = versionCode,
+                lang = extLang,
+                sourceClasses = classes,
+                isNsfw = isNsfw,
+                status = status,
+                sources = loadedSources,
+                errorDetail = errorDetail
             )
+            loadedByPkg[pkgName] = sig to ext
+            results.add(ext)
         }
+
+        val removed = loadedByPkg.keys.filter { it !in seenPkgs }
+        for (pkgName in removed) {
+            val old = loadedByPkg.remove(pkgName)?.second
+            old?.sources?.forEach { sourceCache.remove(it.id) }
+        }
+
         val sorted = results.sortedBy { it.displayName.lowercase() }
         lastExtensions = sorted
         hasScanned = true
