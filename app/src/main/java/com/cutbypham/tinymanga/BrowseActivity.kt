@@ -157,7 +157,7 @@ class BrowseActivity : AppCompatActivity() {
         WindowInsetsHelper.applySystemBarInsets(
             root = browseRoot,
             topViews = listOf(findViewById(R.id.tvBrowseTitle)),
-            bottomViews = listOf(rv, btnLoadMore)
+            bottomViews = listOf(rv)
         )
         browseRoot.requestApplyInsets()
 
@@ -1307,7 +1307,6 @@ class BrowseActivity : AppCompatActivity() {
                         tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                         btnRetry.visibility = View.VISIBLE
                     }
-                    if (append && hasNextPage) btnLoadMore.visibility = View.VISIBLE
                     return@runOnUiThread
                 }
                 Log.i("TinyMangaPerf", "BrowsePage($sourceName p.$page): ${SystemClock.elapsedRealtime() - tStart}ms (${mp.mangas.size} items, cacheHit=false)")
@@ -1352,14 +1351,6 @@ class BrowseActivity : AppCompatActivity() {
                     }
                 }
                 isLoadingPage = false
-
-                // hideSaved scroll lock: if all visible items are hidden and we can still fetch more, show btnLoadMore.
-                val rv = findViewById<RecyclerView>(R.id.rvBrowse)
-                if (hasNextPage && !rv.canScrollVertically(1)) {
-                    btnLoadMore.visibility = View.VISIBLE
-                } else if (hasNextPage) {
-                    btnLoadMore.visibility = View.VISIBLE
-                }
 
                 if (!append && intent.getBooleanExtra("auto_open_first", false) && mp.mangas.isNotEmpty()) {
                     intent.removeExtra("auto_open_first")
