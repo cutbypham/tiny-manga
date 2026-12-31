@@ -11,6 +11,7 @@ Pure-Kotlin + Android Views minimalist OLED manga reader (`com.cutbypham.tinyman
 - **OLED & modal consistency:** Pure `#000000` background; use `UiSheet` for sheets/confirmations—do not add raw `AlertDialog.Builder` dialogs.
 - **Privacy & threading:** Never leak Homework (`hidden = true`) entries across profiles, Recents/screenshots, or external sync without opt-in. Never run disk/network/SAF I/O on the UI thread, hold `synchronized` across I/O, or touch Views/Dialogs without `!isFinishing && !isDestroyed`.
 - **Debug extras:** Gate any `auto_*` test/demo Intent extras behind `BuildConfig.DEBUG`.
+- **Version bump on every change:** Before committing any code change, bump `versionCode` (+1) and `versionName` (patch/minor) in `app/build.gradle.kts` so the phone's installed version always reflects the latest code. Update `README.md` ## Status line to match. Never commit without a version bump.
 - **Scope:** Keep temporary bug lists and sprints in separate handoff docs—keep this file strictly for permanent repo rules.
 
 ## Architecture Map
