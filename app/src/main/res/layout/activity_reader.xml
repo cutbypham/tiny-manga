@@ -342,6 +342,31 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Loading overlay: shows while page 1 decodes -->
+    <LinearLayout
+        android:id="@+id/readerLoadingOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC000000"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="visible">
+
+        <ProgressBar
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/tvReaderLoading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Loading chapter..."
+            android:textColor="#FFFAFAFA"
+            android:textSize="14sp" />
+    </LinearLayout>
+
     <!-- Night dim overlay renders on top of everything (last child) -->
     <View
         android:id="@+id/nightDimOverlay"

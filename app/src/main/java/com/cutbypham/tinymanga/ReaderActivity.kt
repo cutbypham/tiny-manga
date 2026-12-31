@@ -145,6 +145,8 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnNextChapter: ImageButton
     private lateinit var btnModeVertical: Button
     private lateinit var btnModePaged: Button
+    private lateinit var btnReaderBack: ImageButton
+    private lateinit var btnHudWeb: ImageButton
     private lateinit var nightDimOverlay: View
     private lateinit var tvChapterNotice: TextView
     private lateinit var seekNightDim: android.widget.SeekBar
@@ -154,6 +156,9 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
     private lateinit var btnReaderWebView: Button
+    private lateinit var readerLoadingOverlay: LinearLayout
+    private lateinit var tvReaderLoading: TextView
+    private var pageOneRendered: Boolean = false
 
     private var nightDimPercent: Int = 0
     private var lastNonZeroDim: Int = 35
@@ -304,6 +309,19 @@ class ReaderActivity : AppCompatActivity() {
         btnReaderWebView = findViewById(R.id.btnReaderWebView)
         btnReaderWebView.setOnClickListener { openCurrentChapterInWebView() }
 
+        readerLoadingOverlay = findViewById(R.id.readerLoadingOverlay)
+        tvReaderLoading = findViewById(R.id.tvReaderLoading)
+
+        // Show loading overlay on chapter open; hide when page 1 renders
+        showReaderLoading(true)
+
+        // Disable HUD buttons until page 1 renders
+        btnReaderBack.isEnabled = false
+        btnModeVertical.isEnabled = false
+        btnModePaged.isEnabled = false
+        btnHudWeb.isEnabled = false
+        hudOverlay.isClickable = false
+
         // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
         WindowInsetsHelper.applySystemBarInsets(
             root = readerViewport,
@@ -369,11 +387,13 @@ class ReaderActivity : AppCompatActivity() {
             getActiveLoadedChapter()?.let { checkAndMarkChapterCompleted(it, activePageIndex) }
         }
 
-        findViewById<ImageButton>(R.id.btnReaderBack).setOnClickListener { backToDetail() }
+        btnReaderBack = findViewById<ImageButton>(R.id.btnReaderBack)
+        btnReaderBack.setOnClickListener { backToDetail() }
         findViewById<LinearLayout>(R.id.hudTopBar).setOnClickListener { backToDetail() }
         btnModeVertical.setOnClickListener { setReadingMode(ProgressStore.MODE_VERTICAL) }
         btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
-        findViewById<ImageButton>(R.id.btnHudWeb).setOnClickListener { openCurrentChapterInWebView() }
+        btnHudWeb = findViewById<ImageButton>(R.id.btnHudWeb)
+        btnHudWeb.setOnClickListener { openCurrentChapterInWebView() }
 
         onlineSourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
@@ -1791,6 +1811,24 @@ class ReaderActivity : AppCompatActivity() {
         readerErrorBox.visibility = View.VISIBLE
     }
 
+    private fun showReaderLoading(show: Boolean) {
+        readerLoadingOverlay.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            btnReaderBack.isEnabled = false
+            btnModeVertical.isEnabled = false
+            btnModePaged.isEnabled = false
+            btnHudWeb.isEnabled = false
+            hudOverlay.isClickable = false
+        } else {
+            pageOneRendered = true
+            btnReaderBack.isEnabled = true
+            btnModeVertical.isEnabled = true
+            btnModePaged.isEnabled = true
+            btnHudWeb.isEnabled = true
+            hudOverlay.isClickable = true
+        }
+    }
+
     private fun getOrDecodeAsync(
         ch: LoadedChapter,
         pageIdx: Int,
@@ -1829,6 +1867,10 @@ class ReaderActivity : AppCompatActivity() {
                 decoded = PageDecoder.decode(ch.source, pageIdx, targetWidth)
                 if (decoded != null && streamGeneration.get() == generation) {
                     ReaderMemoryCache.putPage(ch.chapterKey, pageIdx, targetWidth, decoded)
+                    // Hide loading overlay when page 1 renders
+                    if (pageIdx == 0 && !pageOneRendered) {
+                        runOnUiThread { showReaderLoading(false) }
+                    }
                 }
             } finally {
                 inFlightDecodes.remove(key, created)

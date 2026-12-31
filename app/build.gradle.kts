@@ -11,8 +11,8 @@ android {
         applicationId = "com.cutbypham.tinymanga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 81
-        versionName = "0.21.5"
+        versionCode = 82
+        versionName = "0.21.6"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
