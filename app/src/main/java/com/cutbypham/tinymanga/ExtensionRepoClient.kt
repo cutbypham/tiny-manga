@@ -1,6 +1,7 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.content.pm.PackageManager
 import eu.kanade.tachiyomi.network.NetworkHelper
 import okhttp3.Request
 import org.json.JSONArray
@@ -393,12 +394,33 @@ object ExtensionRepoClient {
             .header("User-Agent", NetworkHelper.default.defaultUserAgent)
             .build()
         val outDir = File(context.cacheDir, "ext_apks").apply { mkdirs() }
-        val outFile = File(outDir, item.apk.substringAfterLast('/'))
+        // Sanitize filename: only [A-Za-z0-9._-], fallback to pkg.apk.
+        val safeName = item.apk.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .takeIf { it.isNotBlank() } ?: "${item.pkg}.apk"
+        val outFile = File(outDir, safeName)
+        // Canonical containment check: prevent directory traversal via ".." or "\".
+        if (!outFile.canonicalPath.startsWith(outDir.canonicalPath + File.separator)) {
+            error("Unsafe APK path: $safeName")
+        }
+        val tmpFile = File(outDir, "${outFile.name}.tmp")
         NetworkHelper.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             resp.body?.byteStream()?.use { input ->
-                outFile.outputStream().use { output -> input.copyTo(output) }
+                tmpFile.outputStream().use { output -> input.copyTo(output) }
             } ?: error("Empty APK body")
+        }
+        // Verify the APK's package name matches the expected item.pkg before installing.
+        val pkgInfo = context.packageManager.getPackageArchiveInfo(tmpFile.path, PackageManager.GET_ACTIVITIES)
+            ?: error("Cannot parse APK package info")
+        if (pkgInfo.packageName != item.pkg) {
+            tmpFile.delete()
+            error("APK package mismatch: ${pkgInfo.packageName} != ${item.pkg}")
+        }
+        // Atomic rename tmp -> final.
+        if (!tmpFile.renameTo(outFile)) {
+            outFile.delete()
+            tmpFile.copyTo(outFile, overwrite = true)
+            tmpFile.delete()
         }
         outFile
     }

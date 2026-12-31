@@ -2,11 +2,14 @@ package com.cutbypham.tinymanga
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class LibraryEntry(
     val id: String,
@@ -35,6 +38,10 @@ object LibraryStore {
 
     @Volatile private var memCache: Map<String, LibraryEntry>? = null
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val dirty = AtomicBoolean(false)
+    private val writeScheduled = AtomicBoolean(false)
+    private const val WRITE_DEBOUNCE_MS = 300L
 
     private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
 
@@ -99,26 +106,36 @@ object LibraryStore {
     fun isFavorite(context: Context, id: String): Boolean = loadAll(context).containsKey(id)
 
     @Synchronized
-    fun upsert(context: Context, entry: LibraryEntry) {
-        val isHw = ProfileManager.isHomeworkMode
+    fun upsert(
+        context: Context,
+        entry: LibraryEntry,
+        hiddenOverride: Boolean = ProfileManager.isHomeworkMode
+    ) {
         val map = loadAllRaw(context).toMutableMap()
-        map[rawKey(entry.id, isHw)] = entry.copy(hidden = isHw)
+        map[rawKey(entry.id, hiddenOverride)] = entry.copy(hidden = hiddenOverride)
         writeAll(context, map)
     }
 
     @Synchronized
-    fun remove(context: Context, id: String) {
+    fun remove(
+        context: Context,
+        id: String,
+        hiddenOverride: Boolean = ProfileManager.isHomeworkMode
+    ) {
         val map = loadAllRaw(context).toMutableMap()
-        map.remove(rawKey(id, ProfileManager.isHomeworkMode))
+        map.remove(rawKey(id, hiddenOverride))
         writeAll(context, map)
     }
 
     @Synchronized
-    fun replaceAll(context: Context, map: Map<String, LibraryEntry>) {
-        val isHw = ProfileManager.isHomeworkMode
-        val next = loadAllRaw(context).filterValues { it.hidden != isHw }.toMutableMap()
+    fun replaceAll(
+        context: Context,
+        map: Map<String, LibraryEntry>,
+        hiddenOverride: Boolean = ProfileManager.isHomeworkMode
+    ) {
+        val next = loadAllRaw(context).filterValues { it.hidden != hiddenOverride }.toMutableMap()
         for ((id, entry) in map) {
-            next[rawKey(id, isHw)] = entry.copy(id = id, hidden = isHw)
+            next[rawKey(id, hiddenOverride)] = entry.copy(id = id, hidden = hiddenOverride)
         }
         writeAll(context, next)
     }
@@ -215,10 +232,11 @@ object LibraryStore {
         knownChapters: Int,
         unreadCount: Int,
         extraReadKeys: Set<String> = emptySet(),
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        hiddenOverride: Boolean = ProfileManager.isHomeworkMode
     ) {
         val map = loadAllRaw(context).toMutableMap()
-        val key = rawKey(seriesId, ProfileManager.isHomeworkMode)
+        val key = rawKey(seriesId, hiddenOverride)
         val entry = map[key] ?: return
         val nextKeys = entry.readChapterKeys.toMutableSet()
         val keysChanged = nextKeys.addAll(extraReadKeys)
@@ -248,10 +266,11 @@ object LibraryStore {
         seriesId: String,
         chapters: List<eu.kanade.tachiyomi.source.model.SChapter>,
         discoveredReadKeys: Set<String>,
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        hiddenOverride: Boolean = ProfileManager.isHomeworkMode
     ): Int {
         val map = loadAllRaw(context).toMutableMap()
-        val key = rawKey(seriesId, ProfileManager.isHomeworkMode)
+        val key = rawKey(seriesId, hiddenOverride)
         val live = map[key] ?: return 0
         val mergedKeys = live.readChapterKeys + discoveredReadKeys
         val unreadNow = chapters.count {
@@ -274,16 +293,42 @@ object LibraryStore {
     private fun writeAll(context: Context, map: Map<String, LibraryEntry>) {
         val snapshot = map.toMap()
         memCache = snapshot
+        dirty.set(true)
+        scheduleWrite(context)
+    }
+
+    fun flushNow(context: Context) {
+        if (!dirty.getAndSet(false)) return
+        val snapshot = memCache ?: loadAllRaw(context)
         val appCtx = context.applicationContext
         ioExecutor.execute {
-            val json = serialize(snapshot)
-            writeAtomic(localFile(appCtx), json)
-            val syncUri = getSyncUri(appCtx)
-            if (syncUri != null) {
-                runCatching {
-                    appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
+            performWrite(appCtx, snapshot)
+        }
+    }
+
+    private fun scheduleWrite(context: Context) {
+        if (writeScheduled.getAndSet(true)) return
+        mainHandler.postDelayed({
+            writeScheduled.set(false)
+            if (!dirty.getAndSet(false)) return@postDelayed
+            val snapshot = memCache ?: loadAllRaw(context)
+            val appCtx = context.applicationContext
+            ioExecutor.execute {
+                performWrite(appCtx, snapshot)
+            }
+        }, WRITE_DEBOUNCE_MS)
+    }
+
+    private fun performWrite(appCtx: Context, snapshot: Map<String, LibraryEntry>) {
+        val localJson = serialize(snapshot)
+        writeAtomic(localFile(appCtx), localJson)
+        val syncUri = getSyncUri(appCtx)
+        if (syncUri != null) {
+            val externalSnapshot = snapshot.filterValues { !it.hidden }
+            val externalJson = serialize(externalSnapshot)
+            runCatching {
+                appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
+                    out.write(externalJson.toByteArray(Charsets.UTF_8))
                 }
             }
         }

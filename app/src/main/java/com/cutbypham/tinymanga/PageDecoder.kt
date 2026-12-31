@@ -70,6 +70,11 @@ object PageDecoder {
         validatedFiles.remove(file.absolutePath)
     }
 
+    /** Clear the header-validation memoization cache. */
+    fun clearValidatedCache() {
+        validatedFiles.clear()
+    }
+
     private fun isJpegMime(mime: String?): Boolean =
         mime.equals("image/jpeg", ignoreCase = true) || mime.equals("image/jpg", ignoreCase = true)
 
@@ -400,9 +405,17 @@ object PageDecoder {
         val t0 = SystemClock.elapsedRealtime()
         if (!file.exists() || file.length() == 0L) return null
 
+        // Ensure libavif is attempted at most once per decode call (avoids double-decoding corrupt AVIF).
+        var avifTried = false
+        fun tryAvif(buf: ByteBuffer?, tag: String): DecodedPage? {
+            if (avifTried || buf == null) return null
+            avifTried = true
+            return decodeAvifDirect(buf, index, targetWidth, tag, t0)
+        }
+
         if (isAvifFile(file)) {
             readFileToDirectBuffer(file)?.let { buf ->
-                decodeAvifDirect(buf, index, targetWidth, "libavif-file", t0)?.let { return it }
+                tryAvif(buf, "libavif-file")?.let { return it }
             }
         }
 
@@ -412,7 +425,7 @@ object PageDecoder {
         val srcHeight = bounds.outHeight
         if (srcWidth <= 0 || srcHeight <= 0) {
             readFileToDirectBuffer(file)?.let { buf ->
-                decodeAvifDirect(buf, index, targetWidth, "libavif-file", t0)?.let { return it }
+                tryAvif(buf, "libavif-file")?.let { return it }
             }
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 decodeWithImageDecoder(ImageDecoder.createSource(file), index, targetWidth, "imagedecoder-file", t0)
@@ -474,7 +487,7 @@ object PageDecoder {
         val bmp = runCatching { BitmapFactory.decodeFile(file.path, fbOpts) }.getOrNull()
         if (bmp == null) {
             readFileToDirectBuffer(file)?.let { buf ->
-                decodeAvifDirect(buf, index, targetWidth, "libavif-file-fb", t0)?.let { return it }
+                tryAvif(buf, "libavif-file-fb")?.let { return it }
             }
             if (!isAvifFile(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 decodeWithImageDecoder(ImageDecoder.createSource(file), index, targetWidth, "imagedecoder-file-fb", t0)?.let { return it }
@@ -493,8 +506,16 @@ object PageDecoder {
         val t0 = SystemClock.elapsedRealtime()
         if (bytes.isEmpty()) return null
 
+        // Ensure libavif is attempted at most once per decode call.
+        var avifTried = false
+        fun tryAvifBytes(tag: String): DecodedPage? {
+            if (avifTried) return null
+            avifTried = true
+            return decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, tag, t0)
+        }
+
         if (isAvifBytes(bytes)) {
-            decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes", t0)?.let { return it }
+            tryAvifBytes("libavif-bytes")?.let { return it }
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -503,7 +524,7 @@ object PageDecoder {
         val srcHeight = bounds.outHeight
         if (srcWidth <= 0 || srcHeight <= 0) {
             if (isIsoBmff(bytes, bytes.size)) {
-                decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes", t0)?.let { return it }
+                tryAvifBytes("libavif-bytes")?.let { return it }
             }
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 decodeWithImageDecoder(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), index, targetWidth, "imagedecoder-bytes", t0)
@@ -561,9 +582,7 @@ object PageDecoder {
         }
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fbOpts) }.getOrNull()
         if (bmp == null) {
-            if (isIsoBmff(bytes, bytes.size)) {
-                decodeAvifDirect(bytesToDirectBuffer(bytes), index, targetWidth, "libavif-bytes-fb", t0)?.let { return it }
-            }
+            tryAvifBytes("libavif-bytes-fb")?.let { return it }
             if (!isAvifBytes(bytes) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 decodeWithImageDecoder(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), index, targetWidth, "imagedecoder-bytes-fb", t0)?.let { return it }
             }
@@ -598,6 +617,11 @@ object PageDecoder {
                 if (outTiles.isNotEmpty()) {
                     DecodedPage(outTiles, full.width, full.height, srcWidth, srcHeight, sample)
                 } else null
+            } catch (t: Throwable) {
+                // Recycle any partially-allocated tiles on OOM / failure mid-slice.
+                outTiles.forEach { if (!it.isRecycled) it.recycle() }
+                if (!full.isRecycled) full.recycle()
+                throw t
             } finally {
                 if (!full.isRecycled) full.recycle()
             }

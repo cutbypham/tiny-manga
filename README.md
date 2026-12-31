@@ -2,7 +2,7 @@
   <img src="docs/icon.svg" width="84" height="84" alt="tiny-manga icon" />
   <h1>tiny-manga</h1>
   <p><b>A tiny, fast, pure-black OLED Android manga reader built for one-handed reading.</b></p>
-  <blockquote>~5.7 MB. Smaller than a single chapter, and somehow still faster than waiting for weekly releases.</blockquote>
+  <blockquote>~5.7 MiB. Smaller than a single chapter, and somehow still faster than waiting for weekly releases.</blockquote>
 </div>
 
 ## Screenshots
@@ -39,7 +39,7 @@
 - No bundled manga or copyrighted content
 - No built-in sources or default extension repository URLs
 - No trackers (AniList/MAL), ads, or telemetry
-- No automatic CAPTCHA / anti-bot bypass (manual in-app WebView when needed)
+- No automatic CAPTCHA / anti-bot bypass: Cloudflare challenges are solved via a manual, user-initiated in-app WebView prompt (never in the background, never silently).
 
 *(If it's not in your folder or your own repo, we don't know her.)*
 
@@ -70,13 +70,14 @@ Requires JDK 17, Gradle 8.10+, and Android SDK 35.
 gradle assembleRelease
 ```
 
-## Status (`v0.20.21`)
+## Status (`v0.20.37`)
 
 - **Library & History:** 2-column cover grid with unread badges, `44dp` quick-play hitboxes, pull-to-refresh (banner progress, no stuck spinner), bottom multi-select dock, unified bottom search grid, and History list with double-tap-to-resume last unfinished chapter
 - **Browse & Filters:** 3-column thumbnail grid, bottom chip/search dock, `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets, `BrowseCache`, and combined English/Multi available extensions with `+ REPO` right below Installed
-- **Local & Offline:** zero-copy CBZ streaming (`FileChannel` / `ZipFile`), SAF image folders, and offline chapter downloads
-- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item vertical webtoon reader, seamless transitions, 2s chapter pill, fling-aware prefetch, Night Dimmer (0-70%), vertical/paged modes, and bottom-aligned thumb scrubber rail
-- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `OkHttp 5.3.0` + Brotli/Zstd, `Jsoup`, `RxJava 1`, user-supplied `index.pb` repos, `mihon://extension-store` deep-link support
+- **Local & Offline:** zero-copy CBZ streaming (`FileChannel` / `ZipFile`), SAF image folders, and offline chapter downloads with atomic validated `.cbz` writes
+- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item vertical webtoon reader, seamless transitions, 2s chapter pill, fling-aware prefetch, Night Dimmer (0-70%), vertical/paged modes, bottom-aligned thumb scrubber rail, and binder-safe chapter handoff (no `TransactionTooLargeException` on long series)
+- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `OkHttp 5.3.0` + Brotli/Zstd, `Jsoup`, `RxJava 1`, user-supplied `index.pb` repos, `mihon://extension-store` deep-link support, sanitized APK installs with package verification
+- **Hardening (v0.21):** API 35 edge-to-edge system-bar insets on all screens, Homework mode `FLAG_SECURE` on API 26–32, profile-isolated sync/backups with Homework excluded from external export by default, exported `auto_*` debug intents gated to debug builds
 
 ## License
 

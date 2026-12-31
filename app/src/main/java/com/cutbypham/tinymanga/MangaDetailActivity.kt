@@ -43,6 +43,9 @@ class MangaDetailActivity : AppCompatActivity() {
         const val EXTRA_MANGA_THUMB = "extra_manga_thumb"
         const val EXTRA_MANGA_MEMO = "extra_manga_memo"
         private val MULTI_NEWLINE_REGEX = Regex("[ \\t]*\\n[ \\t]*\\n+")
+    // Payload constants for granular adapter updates (avoid full-header rebind on download progress)
+    private const val PAYLOAD_DOWNLOAD_PROGRESS = "download_progress"
+    private const val PAYLOAD_CHAPTER_STATE = "chapter_state"
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -50,27 +53,28 @@ class MangaDetailActivity : AppCompatActivity() {
     private var openStartMs: Long = 0L
     private val downloadListener: (DownloadStatus) -> Unit = { st ->
         if (st.mangaKey == ProgressStore.normalizeId(mangaTitle)) {
+            adapter.currentStatusText = statusText
             when {
                 st.batchFinished -> refreshChapterUi()
                 st.completedChapter -> {
                     if (st.remaining > 0) {
                         statusText = "Downloading (${st.remaining} left)..."
-                        adapter.notifyItemChanged(0)
+                        adapter.notifyItemChanged(0, PAYLOAD_DOWNLOAD_PROGRESS)
                     }
-                    adapter.notifyDataSetChanged()
+                    adapter.notifyItemChanged(0, PAYLOAD_CHAPTER_STATE)
                 }
                 st.deletedChapter -> {
-                    adapter.notifyDataSetChanged()
+                    adapter.notifyItemChanged(0, PAYLOAD_CHAPTER_STATE)
                     if (selectedChapterUrls.isNotEmpty()) updateSelectionUi()
                 }
                 st.error != null -> {
                     statusText = "Download failed: ${st.error}"
-                    adapter.notifyItemChanged(0)
+                    adapter.notifyItemChanged(0, PAYLOAD_DOWNLOAD_PROGRESS)
                 }
                 else -> {
                     val leftNote = if (st.remaining > 1) " (${st.remaining} left)" else ""
                     statusText = "Downloading ${st.chapterName}: ${st.donePages}/${st.totalPages}$leftNote"
-                    adapter.notifyItemChanged(0)
+                    adapter.notifyItemChanged(0, PAYLOAD_DOWNLOAD_PROGRESS)
                 }
             }
         }
@@ -192,6 +196,15 @@ class MangaDetailActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBatchUnread).setOnClickListener { batchMarkRead(false) }
         findViewById<Button>(R.id.btnBatchDownload).setOnClickListener { batchDownloadSelected() }
         btnBatchDelete.setOnClickListener { batchDeleteSelected() }
+
+        // Edge-to-edge system-bar insets (API 35+)
+        val detailRoot = window.decorView.findViewById<View>(android.R.id.content)
+        WindowInsetsHelper.applySystemBarInsets(
+            root = detailRoot,
+            topViews = listOf(tvDetailBarTitle),
+            bottomViews = listOf(detailBottomBar)
+        )
+        detailRoot.requestApplyInsets()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -847,7 +860,7 @@ class MangaDetailActivity : AppCompatActivity() {
         val disp = displayedChapters()
         adapter.submit(disp)
         updateDetailBottomBar()
-        if (!demoSelectApplied && intent.getBooleanExtra("auto_select_demo", false) && disp.isNotEmpty()) {
+        if (!demoSelectApplied && BuildConfig.DEBUG && intent.getBooleanExtra("auto_select_demo", false) && disp.isNotEmpty()) {
             demoSelectApplied = true
             selectedChapterUrls.clear()
             disp.take(3).forEach { selectedChapterUrls.add(it.url) }
@@ -875,9 +888,9 @@ class MangaDetailActivity : AppCompatActivity() {
     private fun openChapter(ch: SChapter, idx: Int, autoShowHud: Boolean = false) {
         // Do NOT mark as read on open — ReaderActivity marks read when scrolled all the way to the bottom!
         val realIdx = loadedChapters.indexOf(ch).takeIf { it >= 0 } ?: idx
-        val urls = ArrayList(loadedChapters.map { it.url })
-        val names = ArrayList(loadedChapters.map { it.name })
-        val memos = ArrayList(loadedChapters.map { it.memo?.toString() ?: "" })
+        val chapterRefs = loadedChapters.map { ChapterSessionStore.ChapterRef(it.url, it.name, it.memo?.toString()) }
+        val sessionToken = System.currentTimeMillis().toString()
+        ChapterSessionStore.put(sessionToken, chapterRefs)
         val buildIntent: (Uri?) -> Intent = { offlineUri ->
             Intent(this, ReaderActivity::class.java).apply {
                 if (offlineUri != null) {
@@ -892,9 +905,7 @@ class MangaDetailActivity : AppCompatActivity() {
                 putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, ch.name)
                 putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, ch.memo?.toString() ?: "")
                 putExtra(ReaderActivity.EXTRA_MANGA_TITLE, mangaTitle)
-                putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
-                putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
-                putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                putExtra(ReaderActivity.EXTRA_SESSION_TOKEN, sessionToken)
                 putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
                 putExtra(ReaderActivity.EXTRA_FROM_DETAIL, true)
                 if (autoShowHud) putExtra("auto_show_hud", true)
@@ -906,98 +917,6 @@ class MangaDetailActivity : AppCompatActivity() {
         } else {
             startActivity(buildIntent(null))
         }
-    }
-
-    private fun showChapterMenu(ch: SChapter) {
-        val currentlyRead = isChapterRead(ch)
-        val downloaded = ChapterDownloader.isDownloaded(this, mangaTitle, ch.name)
-        val toggleLabel = if (currentlyRead) "Mark as unread" else "Mark as read"
-        val offlineLabel = if (downloaded) "Delete offline copy" else "Download offline"
-        AlertDialog.Builder(this)
-            .setTitle(ch.name)
-            .setItems(arrayOf(toggleLabel, "Mark previous as read", offlineLabel)) { _, which ->
-                when (which) {
-                    0 -> {
-                        val nextRead = !currentlyRead
-                        val canon = SourceChapterFetcher.canonicalChapterKey(ch.name, ch.chapter_number)
-                        val norm = ProgressStore.normalizeId(ch.name)
-                        if (nextRead) {
-                            readUrls.add(ch.url)
-                            readKeys.add(canon)
-                            readKeys.add(norm)
-                        } else {
-                            readUrls.remove(ch.url)
-                            readKeys.remove(canon)
-                            readKeys.remove(norm)
-                        }
-                        val unreadNow = loadedChapters.count { !isChapterRead(it) }
-                        LibraryStore.markChapterRead(
-                            context = this,
-                            seriesId = seriesId,
-                            chapterUrl = ch.url,
-                            read = nextRead,
-                            chapterName = ch.name,
-                            chapterNumber = ch.chapter_number,
-                            exactKnownChapters = loadedChapters.size,
-                            exactUnreadCount = unreadNow
-                        )
-                        refreshChapterUi()
-                    }
-                    1 -> {
-                        val realIdx = loadedChapters.indexOf(ch)
-                        if (realIdx >= 0 && realIdx < loadedChapters.lastIndex) {
-                            val older = loadedChapters.subList(realIdx + 1, loadedChapters.size)
-                            val pairs = older.map { it.url to it.name }
-                            val nums = older.map { it.chapter_number }
-                            older.forEach {
-                                readUrls.add(it.url)
-                                readKeys.add(SourceChapterFetcher.canonicalChapterKey(it.name, it.chapter_number))
-                                readKeys.add(ProgressStore.normalizeId(it.name))
-                            }
-                            val unreadNow = loadedChapters.count { !isChapterRead(it) }
-                            LibraryStore.markChaptersRead(
-                                context = this,
-                                seriesId = seriesId,
-                                chapters = pairs,
-                                read = true,
-                                chapterNumbers = nums,
-                                exactKnownChapters = loadedChapters.size,
-                                exactUnreadCount = unreadNow
-                            )
-                            refreshChapterUi()
-                            Toast.makeText(this, "Marked ${older.size} previous chapter(s) read", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "No earlier chapters", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    2 -> {
-                        if (downloaded) {
-                            executor.execute {
-                                val ok = ChapterDownloader.delete(this, mangaTitle, ch.name)
-                                runOnUiThread {
-                                    if (ok) {
-                                        Toast.makeText(this, "Deleted offline copy", Toast.LENGTH_SHORT).show()
-                                        adapter.notifyDataSetChanged()
-                                    }
-                                }
-                            }
-                        } else {
-                            val httpSrc = source as? HttpSource
-                            if (httpSrc == null) {
-                                Toast.makeText(this, "Download requires an HttpSource", Toast.LENGTH_SHORT).show()
-                            } else {
-                                val queued = ChapterDownloader.enqueue(applicationContext, httpSrc, mangaTitle, listOf(ch))
-                                Toast.makeText(
-                                    this,
-                                    if (queued > 0) "Downloading ${ch.name}..." else "Already downloading ${ch.name}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    }
-                }
-            }
-            .show()
     }
 
     override fun onDestroy() {
@@ -1026,6 +945,8 @@ class MangaDetailActivity : AppCompatActivity() {
 
         private var items: List<SChapter> = emptyList()
         private var selectableBgResId: Int = 0
+        /** Current status text, set by the outer activity before payload-based header refresh. */
+        var currentStatusText: String = ""
 
         init {
             setHasStableIds(true)
@@ -1129,6 +1050,49 @@ class MangaDetailActivity : AppCompatActivity() {
                 ChapterPrefetcher.attachTouchPrefetch(chHolder.itemView) {
                     onPrefetch(item)
                 }
+            }
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: List<Any>) {
+            if (payloads.isEmpty() || !payloads.any { it is String }) {
+                onBindViewHolder(holder, position)
+                return
+            }
+            val payload = payloads.first { it is String } as String
+            when (payload) {
+                PAYLOAD_DOWNLOAD_PROGRESS -> {
+                    if (position == 0 && holder is HeaderVH) {
+                        holder.status.text = currentStatusText
+                    }
+                }
+                PAYLOAD_CHAPTER_STATE -> {
+                    if (position == 0 && holder is HeaderVH) {
+                        holder.status.text = currentStatusText
+                    } else if (holder is ChapterVH) {
+                        val chHolder = holder
+                        val chPos = position - 1
+                        if (chPos in items.indices) {
+                            val item = items[chPos]
+                            val read = isRead(item)
+                            val downloaded = isDownloaded(item)
+                            val selected = isSelected(item)
+                            chHolder.downloadedIcon.visibility = if (downloaded) View.VISIBLE else View.GONE
+                            chHolder.downloadedIcon.alpha = if (!read || selected) 1.0f else 0.55f
+                            chHolder.meta.text = listOfNotNull(
+                                if (read) "Read" else "Unread",
+                                item.scanlator?.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
+                        }
+                    }
+                }
+                else -> onBindViewHolder(holder, position)
+            }
+        }
+
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            super.onViewRecycled(holder)
+            if (holder is ChapterVH) {
+                ChapterPrefetcher.cancelPending(holder.itemView)
             }
         }
 

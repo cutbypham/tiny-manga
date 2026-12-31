@@ -167,7 +167,7 @@ object KomikkuBackupImporter {
                             if (lr > latestReadMs) {
                                 latestReadMs = lr
                                 latestChUrl = hu
-                                lastReadPage = chapterPages[hu] ?: 0
+                                // lastReadPage resolved below after chapterPages is fully populated.
                             }
                         }
                     }
@@ -218,6 +218,9 @@ object KomikkuBackupImporter {
                     }
 
                     if (latestReadMs > 0L && latestChUrl.isNotBlank()) {
+                        // Resolve lastReadPage after chapterPages is fully populated (field 16 runs
+                        // inside the same parseMessage, so the map is complete by this point).
+                        lastReadPage = chapterPages[latestChUrl] ?: 0
                         val chName = chapterNames[latestChUrl] ?: latestChUrl
                         ProgressStore.saveRaw(
                             context,
@@ -280,6 +283,8 @@ object KomikkuBackupImporter {
                 }
                 2 -> {
                     val (lenLong, p2) = readVarint(b, p)
+                    // Guard against negative/huge lengths that would move p backward (infinite loop / ANR).
+                    if (lenLong < 0L || lenLong > (end - p2).toLong()) return
                     val len = lenLong.toInt()
                     val s = p2
                     val e = (s + len).coerceAtMost(end)

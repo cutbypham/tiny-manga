@@ -1,9 +1,11 @@
 package com.cutbypham.tinymanga
 
 import android.os.Bundle
+import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
@@ -27,6 +29,15 @@ class SourcePreferencesActivity : AppCompatActivity() {
         val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME) ?: "Extension Settings"
         findViewById<TextView>(R.id.tvPrefsTitle).text = sourceName
         findViewById<ImageButton>(R.id.btnPrefsBack).setOnClickListener { finish() }
+
+        // Edge-to-edge system-bar insets (API 35+)
+        val prefsRoot = window.decorView.findViewById<View>(android.R.id.content)
+        WindowInsetsHelper.applySystemBarInsets(
+            root = prefsRoot,
+            topViews = listOf(findViewById(R.id.tvPrefsTitle)),
+            bottomViews = emptyList()
+        )
+        ViewCompat.requestApplyInsets(prefsRoot)
 
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()

@@ -11,7 +11,9 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -253,7 +255,9 @@ object ChapterDownloader {
                 if (mangaDocId != null) {
                     StorageManager.listChildren(context, treeUri, mangaDocId).forEach { entry ->
                         if (entry.name.endsWith(".cbz", ignoreCase = true) && entry.size > 0L) {
-                            val chKey = ProgressStore.normalizeId(entry.name.removeSuffix(".cbz"))
+                            val dot = entry.name.lastIndexOf('.')
+                            val base = if (dot >= 0) entry.name.substring(0, dot) else entry.name
+                            val chKey = ProgressStore.normalizeId(base)
                             map[chKey] = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
                         }
                     }
@@ -283,7 +287,8 @@ object ChapterDownloader {
                 ?: return@runCatching
             StorageManager.listChildren(context, treeUri, mangaDocId).forEach { entry ->
                 if (entry.name.endsWith(".cbz", ignoreCase = true) && entry.size > 0L) {
-                    val base = entry.name.removeSuffix(".cbz")
+                    val dot = entry.name.lastIndexOf('.')
+                    val base = if (dot >= 0) entry.name.substring(0, dot) else entry.name
                     names.add(base)
                     map[ProgressStore.normalizeId(base)] = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
                 }
@@ -342,22 +347,55 @@ object ChapterDownloader {
 
         try {
             val crc = CRC32()
-            ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
-                pages.forEachIndexed { idx, page ->
-                    if (isCancelled()) error("Cancelled")
-                    val bytes = kotlinx.coroutines.runBlocking {
-                        kotlinx.coroutines.withTimeout(55_000L) {
-                            if (page.imageUrl.isNullOrBlank()) {
-                                page.imageUrl = source.getImageUrl(page)
-                            }
-                            source.getImage(page).use { resp ->
-                                if (!resp.isSuccessful) error("HTTP ${resp.code} at page ${idx + 1}")
-                                resp.body?.bytes() ?: error("Empty image body at page ${idx + 1}")
+            val pageResults = arrayOfNulls<ByteArray>(pages.size)
+            val extResults = arrayOfNulls<String>(pages.size)
+            val semaphore = Semaphore(3)
+            val downloadExecutor = Executors.newFixedThreadPool(minOf(3, pages.size), AppThreads.factory("tm-dl-page"))
+            val downloadLatch = CountDownLatch(pages.size)
+            var downloadError: Throwable? = null
+
+            pages.forEachIndexed { idx, page ->
+                downloadExecutor.execute {
+                    try {
+                        semaphore.acquire()
+                        if (isCancelled()) { downloadLatch.countDown(); return@execute }
+                        val bytes = kotlinx.coroutines.runBlocking {
+                            kotlinx.coroutines.withTimeout(55_000L) {
+                                if (page.imageUrl.isNullOrBlank()) {
+                                    page.imageUrl = source.getImageUrl(page)
+                                }
+                                source.getImage(page).use { resp ->
+                                    if (!resp.isSuccessful) error("HTTP ${resp.code} at page ${idx + 1}")
+                                    val bytes = resp.body?.bytes() ?: error("Empty image body at page ${idx + 1}")
+                                    if (PageDecoder.readBounds(bytes) == null) {
+                                        error("Invalid image response at page ${idx + 1}")
+                                    }
+                                    bytes
+                                }
                             }
                         }
+                        val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
+                            ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
+                        pageResults[idx] = bytes
+                        extResults[idx] = ext
+                    } catch (t: Throwable) {
+                        downloadError = t
+                    } finally {
+                        semaphore.release()
+                        downloadLatch.countDown()
                     }
-                    val ext = page.imageUrl?.substringBefore('?')?.substringAfterLast('.', "jpg")
-                        ?.lowercase()?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "avif") } ?: "jpg"
+                }
+            }
+            downloadLatch.await()
+            downloadExecutor.shutdownNow()
+
+            if (downloadError != null) throw downloadError
+            if (isCancelled()) error("Cancelled")
+
+            ZipOutputStream(tmpFile.outputStream().buffered()).use { zip ->
+                for (idx in pages.indices) {
+                    val bytes = pageResults[idx] ?: error("Missing page data at ${idx + 1}")
+                    val ext = extResults[idx]
                     crc.reset()
                     crc.update(bytes)
                     val entry = ZipEntry("%04d.%s".format(idx + 1, ext)).apply {

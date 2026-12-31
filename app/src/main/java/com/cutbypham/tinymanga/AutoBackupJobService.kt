@@ -57,5 +57,5 @@ class AutoBackupJobService : JobService() {
         return true
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean = false
+    override fun onStopJob(params: JobParameters?): Boolean = true
 }

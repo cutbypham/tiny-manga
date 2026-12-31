@@ -10,17 +10,19 @@ import okhttp3.HttpUrl
  * No external browser cookies are accessed or imported.
  */
 class AndroidCookieJar : CookieJar {
-    private val manager: CookieManager by lazy { CookieManager.getInstance() }
+    private val manager: CookieManager? by lazy { runCatching { CookieManager.getInstance() }.getOrNull() }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val m = manager ?: return
         val urlString = url.toString()
         for (cookie in cookies) {
-            manager.setCookie(urlString, cookie.toString())
+            m.setCookie(urlString, cookie.toString())
         }
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val raw = manager.getCookie(url.toString()) ?: return emptyList()
+        val m = manager ?: return emptyList()
+        val raw = m.getCookie(url.toString()) ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         return raw.split(';')
             .mapNotNull { Cookie.parse(url, it.trim()) }
@@ -29,12 +31,13 @@ class AndroidCookieJar : CookieJar {
     fun get(url: HttpUrl): List<Cookie> = loadForRequest(url)
 
     fun remove(url: HttpUrl, cookieNames: List<String>? = null, maxAge: Int = -1): Int {
+        val m = manager ?: return 0
         val urlString = url.toString()
         val existing = loadForRequest(url)
         var removed = 0
         for (cookie in existing) {
             if (cookieNames == null || cookie.name in cookieNames) {
-                manager.setCookie(urlString, "${cookie.name}=; Max-Age=$maxAge; Path=${cookie.path}")
+                m.setCookie(urlString, "${cookie.name}=; Max-Age=$maxAge; Path=${cookie.path}")
                 removed++
             }
         }

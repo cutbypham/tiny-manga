@@ -50,7 +50,8 @@ class LibraryUpdateJobService : JobService() {
             return false
         }
         val elapsed = System.currentTimeMillis() - LibraryUpdater.getLastAutoUpdateMs(appCtx)
-        if (elapsed < LibraryUpdater.AUTO_UPDATE_INTERVAL_MS) {
+        // Allow ~2h flex tolerance so a job that fires slightly early doesn't skip a full 24h cycle.
+        if (elapsed < LibraryUpdater.AUTO_UPDATE_INTERVAL_MS - 2L * 60L * 60L * 1000L) {
             jobFinished(params, false)
             return false
         }
@@ -72,5 +73,8 @@ class LibraryUpdateJobService : JobService() {
         return true
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean = false
+    override fun onStopJob(params: JobParameters?): Boolean {
+        LibraryUpdater.cancelUpdate()
+        return true // reschedule on preemption
+    }
 }

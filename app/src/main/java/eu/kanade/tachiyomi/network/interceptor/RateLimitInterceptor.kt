@@ -5,6 +5,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,8 +49,14 @@ class RateLimitInterceptor(
             }
         }
         if (waitMs > 0L) {
-            runCatching { Thread.sleep(waitMs) }
+            try {
+                Thread.sleep(waitMs)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Canceled")
+            }
         }
+        if (chain.call().isCanceled()) throw IOException("Canceled")
         return chain.proceed(req)
     }
 }

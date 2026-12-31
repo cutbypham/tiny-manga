@@ -101,7 +101,10 @@ object BrowseCache {
             ramCache.clear()
         }
         cachedDir = null
-        runCatching { File(context.cacheDir, "browse_cache").deleteRecursively() }
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            runCatching { File(appCtx.cacheDir, "browse_cache").deleteRecursively() }
+        }
     }
 
     private fun serialize(entry: CachedBrowsePage): String {

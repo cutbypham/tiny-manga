@@ -54,9 +54,14 @@ object ProfileManager {
 
     fun applyWindowSecurity(activity: Activity) {
         val apply = Runnable {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                activity.setRecentsScreenshotEnabled(!isHomeworkMode)
+            if (isHomeworkMode) {
+                // Homework: always block Recents previews & screenshots on every API level (minSdk 26+).
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(true)
+                }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) apply.run()

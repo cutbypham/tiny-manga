@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Streams chapter pages from a user-installed HttpSource extension
@@ -89,8 +90,8 @@ class OnlineComicSource(
     val chapterKey: String = chapterUrl
     @Volatile private var pages: List<Page>
     private val pageLocks = ConcurrentHashMap<Int, Any>()
-    private val pageListDirty = AtomicBoolean(false)
-    private val refreshedPageList = AtomicBoolean(false)
+    private val pageListDirty = AtomicInteger(0)
+    private val savedPageListVersion = AtomicInteger(0)
     private val pageListRefreshLock = Any()
     val pageListFromCache: Boolean
 
@@ -106,8 +107,13 @@ class OnlineComicSource(
     override val hasFileCache: Boolean = true
 
     private fun refreshPageListOnce(): Boolean {
-        if (!pageListFromCache || !refreshedPageList.compareAndSet(false, true)) return false
+        if (!pageListFromCache) return false
+        // Only one thread should refresh at a time; use a version counter instead of
+        // a boolean so concurrent refreshes don't clobber each other's persistence.
+        val myVersion = pageListDirty.incrementAndGet()
         synchronized(pageListRefreshLock) {
+            // If a newer refresh already happened, skip.
+            if (savedPageListVersion.get() >= myVersion) return false
             PageListCache.remove(appContext, source.id, chapterUrl)
             val chapter = SChapter.create().apply {
                 url = chapterUrl
@@ -129,6 +135,7 @@ class OnlineComicSource(
             if (fresh.isNotEmpty()) {
                 pages = fresh
                 PageListCache.save(appContext, source.id, chapterUrl, fresh)
+                savedPageListVersion.set(myVersion)
                 return true
             }
             return false
@@ -166,45 +173,50 @@ class OnlineComicSource(
                         }
                     }
                 }.getOrNull()
-                if (!page.imageUrl.isNullOrBlank() && pageListDirty.compareAndSet(false, true)) {
-                    PageListCache.save(appContext, source.id, chapterUrl, pages)
-                    pageListDirty.set(false)
+                if (!page.imageUrl.isNullOrBlank()) {
+                    pageListDirty.incrementAndGet()
                 }
             }
             val imageUrl = page.imageUrl?.takeIf { it.isNotBlank() }
             if (imageUrl == null) {
-                return if (allowPageListRefresh && refreshPageListOnce()) {
-                    ensureCachedFile(index, forceNetwork = true, allowPageListRefresh = false)
-                } else null
-            }
-            synchronized(ImageCache.fetchLock(imageUrl)) {
-                if (!forceNetwork) {
-                    ImageCache.getFile(appContext, "pages", imageUrl)?.let { cachedFile ->
-                        if (PageDecoder.isValidImageFile(cachedFile)) return cachedFile
-                        ImageCache.delete(appContext, "pages", imageUrl)
-                    }
+                // No image URL yet; if allowed, refresh page list outside any lock and retry once.
+                if (allowPageListRefresh && refreshPageListOnce()) {
+                    return ensureCachedFile(index, forceNetwork = true, allowPageListRefresh = false)
                 }
-                var httpCode = 0
-                val bytes = runCatching {
-                    runBlocking {
-                        withTimeout(55_000L) {
-                            source.getImage(page).use { resp ->
-                                httpCode = resp.code
-                                if (!resp.isSuccessful) null else resp.body?.bytes()
-                            }
+                return null
+            }
+            // Image URL resolved — now acquire the per-URL fetch lock for download.
+        }
+        synchronized(ImageCache.fetchLock(page.imageUrl!!)) {
+            if (!forceNetwork) {
+                ImageCache.getFile(appContext, "pages", page.imageUrl!!)?.let { cachedFile ->
+                    if (PageDecoder.isValidImageFile(cachedFile)) return cachedFile
+                    ImageCache.delete(appContext, "pages", page.imageUrl!!)
+                }
+            }
+            var httpCode = 0
+            val bytes = runCatching {
+                runBlocking {
+                    withTimeout(55_000L) {
+                        source.getImage(page).use { resp ->
+                            httpCode = resp.code
+                            if (!resp.isSuccessful) null else resp.body?.bytes()
                         }
                     }
-                }.getOrNull()
-                val validImage = bytes != null && PageDecoder.readBounds(bytes) != null
-                if (!validImage) {
-                    if (allowPageListRefresh && (httpCode in listOf(0, 403, 404, 410) || bytes != null) && refreshPageListOnce()) {
+                }
+            }.getOrNull()
+            val validImage = bytes != null && PageDecoder.readBounds(bytes) != null
+            if (!validImage) {
+                if (allowPageListRefresh && (httpCode in listOf(0, 403, 404, 410) || bytes != null)) {
+                    // Release fetch lock before refreshing page list (no nested locks).
+                    if (refreshPageListOnce()) {
                         return ensureCachedFile(index, forceNetwork = true, allowPageListRefresh = false)
                     }
-                    return null
                 }
-                ImageCache.putBytes(appContext, "pages", imageUrl, bytes!!)
-                return ImageCache.getFile(appContext, "pages", imageUrl)
+                return null
             }
+            ImageCache.putBytes(appContext, "pages", page.imageUrl!!, bytes!!)
+            return ImageCache.getFile(appContext, "pages", page.imageUrl!!)
         }
     }
 
@@ -237,12 +249,8 @@ class OnlineComicSource(
             }
             return
         }
-        val bytes = resolveBytes(index) ?: return
-        if (!ReaderMemoryCache.hasDimensions(dimChapterKey, index)) {
-            PageDecoder.readBounds(bytes)?.let { (w, h) ->
-                ReaderMemoryCache.putDimensions(dimChapterKey, index, w, h)
-            }
-        }
+        // Don't double-fetch: if ensureCachedFile returned null, give up rather than
+        // calling resolveBytes (which would call ensureCachedFile a second time).
     }
 
     override fun readPageBytes(index: Int): ByteArray? = resolveBytes(index)

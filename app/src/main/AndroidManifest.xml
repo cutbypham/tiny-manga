@@ -59,10 +59,6 @@
             android:theme="@style/Theme.TinyManga.Reader" />
 
         <activity
-            android:name=".ExtensionsActivity"
-            android:exported="false" />
-
-        <activity
             android:name=".SourcePreferencesActivity"
             android:exported="false" />
 

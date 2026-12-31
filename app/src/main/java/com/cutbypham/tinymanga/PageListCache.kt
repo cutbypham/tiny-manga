@@ -1,6 +1,7 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.util.LruCache
 import eu.kanade.tachiyomi.source.model.Page
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,11 +16,14 @@ import java.util.concurrent.Executors
  */
 object PageListCache {
     private const val TTL_MS = 24L * 60L * 60L * 1000L
-    private val memCache = ConcurrentHashMap<String, List<Page>>()
+    private const val RAM_MAX_ENTRIES = 64
+    private val memCache = LruCache<String, CachedPageList>(RAM_MAX_ENTRIES)
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
     private val ioExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var cachedDir: File? = null
+
+    private data class CachedPageList(val pages: List<Page>, val savedAtMs: Long)
 
     private fun cacheKey(sourceId: Long, chapterUrl: String): String {
         val raw = "$sourceId|$chapterUrl"
@@ -43,7 +47,10 @@ object PageListCache {
     fun load(context: Context, sourceId: Long, chapterUrl: String): List<Page>? {
         if (chapterUrl.isBlank()) return null
         val key = cacheKey(sourceId, chapterUrl)
-        memCache[key]?.let { return it }
+        memCache.get(key)?.let { cached ->
+            if (System.currentTimeMillis() - cached.savedAtMs <= TTL_MS) return cached.pages
+            memCache.remove(key)
+        }
 
         val file = fileFor(context, key)
         if (!file.exists() || file.length() == 0L) return null
@@ -65,14 +72,14 @@ object PageListCache {
             }
             pages.takeIf { it.isNotEmpty() }
         }.getOrNull() ?: return null
-        memCache[key] = parsed
+        memCache.put(key, CachedPageList(parsed, System.currentTimeMillis()))
         return parsed
     }
 
     fun save(context: Context, sourceId: Long, chapterUrl: String, pages: List<Page>) {
         if (chapterUrl.isBlank() || pages.isEmpty()) return
         val key = cacheKey(sourceId, chapterUrl)
-        memCache[key] = pages
+        memCache.put(key, CachedPageList(pages, System.currentTimeMillis()))
         val appCtx = context.applicationContext
         ioExecutor.execute {
             runCatching {
@@ -108,8 +115,12 @@ object PageListCache {
     }
 
     fun clearAll(context: Context) {
-        memCache.clear()
+        memCache.evictAll()
         cachedDir = null
-        runCatching { File(context.cacheDir, "pagelist_cache").deleteRecursively() }
+        // Dispatch disk deletion on ioExecutor so it doesn't race with concurrent writes.
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            runCatching { File(appCtx.cacheDir, "pagelist_cache").deleteRecursively() }
+        }
     }
 }

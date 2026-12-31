@@ -24,6 +24,7 @@ object LibraryUpdater {
     private const val KEY_LAST_AUTO_MS = "last_auto_update_ms"
     const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private val cancelRequested = AtomicBoolean(false)
+    private val updateInFlight = AtomicBoolean(false)
 
     fun cancelUpdate() {
         cancelRequested.set(true)
@@ -76,63 +77,75 @@ object LibraryUpdater {
             if (recordTimestamp) recordAutoUpdateNow(appCtx)
             return UpdateSummary(0, 0, 0)
         }
-        ExtensionHost.listInstalled(appCtx)
-        cancelRequested.set(false)
-        val done = AtomicInteger(0)
-        val foundNew = AtomicInteger(0)
-        val missingSources = AtomicInteger(0)
-        val latch = CountDownLatch(entries.size)
-        val pool = Executors.newFixedThreadPool(minOf(3, entries.size))
+        // Single-flight guard: if an update is already running, clobbering shared cancelRequested
+        // would race; return immediately.
+        if (!updateInFlight.compareAndSet(false, true)) {
+            return UpdateSummary(0, 0, 0, cancelled = true)
+        }
+        var result: UpdateSummary? = null
+        try {
+            ExtensionHost.listInstalled(appCtx)
+            cancelRequested.set(false)
+            val done = AtomicInteger(0)
+            val foundNew = AtomicInteger(0)
+            val missingSources = AtomicInteger(0)
+            val latch = CountDownLatch(entries.size)
+            val pool = Executors.newFixedThreadPool(minOf(3, entries.size))
 
-        for (entry in entries) {
-            pool.execute {
-                try {
-                    if (cancelRequested.get()) return@execute
-                    val src = ExtensionHost.getSource(entry.sourceId, appCtx, entry.sourceName)
-                    if (src == null) {
-                        missingSources.incrementAndGet()
-                    } else {
-                        val manga = SManga.create().apply {
-                            url = entry.mangaUrl
-                            title = entry.title
-                        }
-                        val res = runCatching {
-                            SourceChapterFetcher.fetch(src, manga, entry.readChapterUrls, entry.readChapterKeys)
-                        }.getOrNull()
-                        if (res != null) {
-                            ChapterCache.save(
-                                context = appCtx,
-                                sourceId = entry.sourceId,
-                                mangaUrl = entry.mangaUrl,
-                                data = CachedMangaChapters(
-                                    fetchedAtMs = System.currentTimeMillis(),
-                                    rawCount = res.rawCount,
-                                    description = res.mangaDetails?.description,
-                                    thumbnailUrl = res.mangaDetails?.thumbnail_url ?: entry.thumbnailUrl,
-                                    chapters = res.chapters
+            for (entry in entries) {
+                pool.execute {
+                    try {
+                        if (cancelRequested.get()) return@execute
+                        val src = ExtensionHost.getSource(entry.sourceId, appCtx, entry.sourceName)
+                        if (src == null) {
+                            missingSources.incrementAndGet()
+                        } else {
+                            val manga = SManga.create().apply {
+                                url = entry.mangaUrl
+                                title = entry.title
+                            }
+                            val res = runCatching {
+                                SourceChapterFetcher.fetch(src, manga, entry.readChapterUrls, entry.readChapterKeys)
+                            }.getOrNull()
+                            if (res != null) {
+                                ChapterCache.save(
+                                    context = appCtx,
+                                    sourceId = entry.sourceId,
+                                    mangaUrl = entry.mangaUrl,
+                                    data = CachedMangaChapters(
+                                        fetchedAtMs = System.currentTimeMillis(),
+                                        rawCount = res.rawCount,
+                                        description = res.mangaDetails?.description,
+                                        thumbnailUrl = res.mangaDetails?.thumbnail_url ?: entry.thumbnailUrl,
+                                        chapters = res.chapters
+                                    )
                                 )
-                            )
-                            val diff = LibraryStore.applyLibraryUpdate(
-                                context = appCtx,
-                                seriesId = entry.id,
-                                chapters = res.chapters,
-                                discoveredReadKeys = res.discoveredReadKeys,
-                                thumbnailUrl = res.mangaDetails?.thumbnail_url
-                            )
-                            if (diff > 0) foundNew.addAndGet(diff)
+                                val diff = LibraryStore.applyLibraryUpdate(
+                                    context = appCtx,
+                                    seriesId = entry.id,
+                                    chapters = res.chapters,
+                                    discoveredReadKeys = res.discoveredReadKeys,
+                                    thumbnailUrl = res.mangaDetails?.thumbnail_url,
+                                    hiddenOverride = entry.hidden
+                                )
+                                if (diff > 0) foundNew.addAndGet(diff)
+                            }
                         }
+                    } finally {
+                        val d = done.incrementAndGet()
+                        onProgress?.invoke(d, entries.size)
+                        latch.countDown()
                     }
-                } finally {
-                    val d = done.incrementAndGet()
-                    onProgress?.invoke(d, entries.size)
-                    latch.countDown()
                 }
             }
+            latch.await()
+            pool.shutdownNow()
+            val wasCancelled = cancelRequested.get()
+            if (recordTimestamp && !wasCancelled) recordAutoUpdateNow(appCtx)
+            result = UpdateSummary(done.get(), foundNew.get(), missingSources.get(), cancelled = wasCancelled)
+        } finally {
+            updateInFlight.set(false)
         }
-        latch.await()
-        pool.shutdownNow()
-        val wasCancelled = cancelRequested.get()
-        if (recordTimestamp && !wasCancelled) recordAutoUpdateNow(appCtx)
-        return UpdateSummary(done.get(), foundNew.get(), missingSources.get(), cancelled = wasCancelled)
+        return result ?: UpdateSummary(0, 0, 0, cancelled = true)
     }
 }

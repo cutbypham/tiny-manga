@@ -79,6 +79,7 @@ class BrowseActivity : AppCompatActivity() {
     private var currentPage: Int = 1
     private var hasNextPage: Boolean = false
     @Volatile private var isLoadingPage: Boolean = false
+    private var activeRequestGen: Int = 0
     private val rawMangas = mutableListOf<SManga>()
     private val mangas = mutableListOf<SManga>()
 
@@ -150,6 +151,16 @@ class BrowseActivity : AppCompatActivity() {
         rv.itemAnimator = null
         rv.layoutManager = glm
         rv.adapter = adapter
+
+        // Edge-to-edge system-bar insets (API 35+)
+        val browseRoot = window.decorView.findViewById<View>(android.R.id.content)
+        WindowInsetsHelper.applySystemBarInsets(
+            root = browseRoot,
+            topViews = listOf(findViewById(R.id.tvBrowseTitle)),
+            bottomViews = listOf(rv, btnLoadMore)
+        )
+        browseRoot.requestApplyInsets()
+
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0 || isLoadingPage || !hasNextPage) return
@@ -1219,6 +1230,7 @@ class BrowseActivity : AppCompatActivity() {
         if (append && isLoadingPage) return
 
         val gen = if (append) loadGeneration.get() else loadGeneration.incrementAndGet()
+        activeRequestGen = gen
         val cacheKey = if (page == 1 && !append) buildCacheKey() else ""
 
         var silentRefreshOnly = false
@@ -1232,8 +1244,10 @@ class BrowseActivity : AppCompatActivity() {
                 applySortAndSubmit()
                 btnLoadMore.visibility = View.GONE
                 Log.i("TinyMangaPerf", "BrowsePage($sourceName p.1): 0ms (${cached.mangas.size} items, cacheHit=true)")
+                isLoadingPage = false
                 if (System.currentTimeMillis() - cached.fetchedAtMs < BROWSE_SILENT_REFRESH_MS) {
                     swipeRefreshBrowse.isRefreshing = false
+                    activeRequestGen = 0
                     return
                 }
                 silentRefreshOnly = true
@@ -1276,14 +1290,20 @@ class BrowseActivity : AppCompatActivity() {
                 }
             }
             runOnUiThread {
-                if (loadGeneration.get() != gen) return@runOnUiThread
+                // Stale request: a newer request has already taken over.
+                if (gen != activeRequestGen) return@runOnUiThread
                 isLoadingPage = false
                 if (page == 1 && !append) swipeRefreshBrowse.isRefreshing = false
                 val mp = result.getOrNull()
                 if (mp == null) {
                     val err = result.exceptionOrNull()
                     Log.e("TinyMangaBrowse", "Browse failed for ${src.name}", err)
+                    isLoadingPage = false
                     if (rawMangas.isEmpty()) {
+                        tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
+                        btnRetry.visibility = View.VISIBLE
+                    } else {
+                        // Stale results still on screen — show error + Retry instead of silent failure.
                         tvStatus.text = "Failed: ${err?.javaClass?.simpleName}: ${err?.message.orEmpty()}"
                         btnRetry.visibility = View.VISIBLE
                     }
@@ -1297,24 +1317,30 @@ class BrowseActivity : AppCompatActivity() {
                         mp.mangas.size != rawMangas.size ||
                         mp.mangas.indices.any { mp.mangas[it].url != rawMangas[it].url }
                     if (changed) {
+                        // Deduplicate by url to avoid stable-ID collisions.
+                        val deduped = LinkedHashMap<String, SManga>()
+                        for (m in mp.mangas) deduped[m.url] = m
                         rawMangas.clear()
-                        rawMangas.addAll(mp.mangas)
+                        rawMangas.addAll(deduped.values)
                         currentPage = 1
                         hasNextPage = mp.hasNextPage
                         applySortAndSubmit()
                     }
                 } else {
-                    rawMangas.addAll(mp.mangas)
+                    // Deduplicate appended items by url.
+                    val existingUrls = rawMangas.map { it.url }.toSet()
+                    val toAdd = mp.mangas.filter { it.url !in existingUrls }
+                    rawMangas.addAll(toAdd)
                     currentPage = page
                     hasNextPage = mp.hasNextPage
                     if (sortMode == SortMode.DEFAULT) {
-                        val toAdd = if (hideSaved) {
-                            mp.mangas.filter { ProgressStore.normalizeId(it.title) !in libraryIds }
+                        val filtered = if (hideSaved) {
+                            toAdd.filter { ProgressStore.normalizeId(it.title) !in libraryIds }
                         } else {
-                            mp.mangas
+                            toAdd
                         }
-                        mangas.addAll(toAdd)
-                        adapter.appendItems(toAdd)
+                        mangas.addAll(filtered)
+                        adapter.appendItems(filtered)
                         val hiddenCount = (rawMangas.size - mangas.size).coerceAtLeast(0)
                         tvStatus.text = if (hideSaved && hiddenCount > 0) {
                             "${mangas.size} title(s) ($hiddenCount saved hidden)"
@@ -1325,7 +1351,15 @@ class BrowseActivity : AppCompatActivity() {
                         applySortAndSubmit()
                     }
                 }
-                btnLoadMore.visibility = View.GONE
+                isLoadingPage = false
+
+                // hideSaved scroll lock: if all visible items are hidden and we can still fetch more, show btnLoadMore.
+                val rv = findViewById<RecyclerView>(R.id.rvBrowse)
+                if (hasNextPage && !rv.canScrollVertically(1)) {
+                    btnLoadMore.visibility = View.VISIBLE
+                } else if (hasNextPage) {
+                    btnLoadMore.visibility = View.VISIBLE
+                }
 
                 if (!append && intent.getBooleanExtra("auto_open_first", false) && mp.mangas.isNotEmpty()) {
                     intent.removeExtra("auto_open_first")

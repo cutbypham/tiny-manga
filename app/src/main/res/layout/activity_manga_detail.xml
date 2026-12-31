@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical">
@@ -98,7 +99,7 @@
                 android:padding="11dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_heart_outline"
-                android:tint="#FF71717A" />
+                app:tint="#FF71717A" />
 
             <Button
                 android:id="@+id/btnChapterSort"
@@ -124,7 +125,7 @@
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_more_vert"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
         </LinearLayout>
     </LinearLayout>
 
@@ -159,7 +160,7 @@
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_close"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
 
             <TextView
                 android:id="@+id/tvSelCount"

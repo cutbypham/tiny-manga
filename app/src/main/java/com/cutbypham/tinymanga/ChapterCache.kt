@@ -1,6 +1,7 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.util.LruCache
 import eu.kanade.tachiyomi.source.model.SChapter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -8,7 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 data class CachedMangaChapters(
@@ -26,7 +26,7 @@ data class CachedMangaChapters(
  */
 object ChapterCache {
     const val STALE_MS = 30L * 60L * 1000L // 30 minutes
-    private val memCache = ConcurrentHashMap<String, CachedMangaChapters>()
+    private val memCache = LruCache<String, CachedMangaChapters>(128)
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-ch-cache"))
@@ -57,25 +57,25 @@ object ChapterCache {
 
     fun getMemoryOnly(sourceId: Long, mangaUrl: String): CachedMangaChapters? {
         if (mangaUrl.isBlank()) return null
-        return memCache[cacheKey(sourceId, mangaUrl)]
+        return memCache.get(cacheKey(sourceId, mangaUrl))
     }
 
     fun load(context: Context, sourceId: Long, mangaUrl: String): CachedMangaChapters? {
         if (mangaUrl.isBlank()) return null
         val key = cacheKey(sourceId, mangaUrl)
-        memCache[key]?.let { return it }
+        memCache.get(key)?.let { return it }
 
         val file = fileFor(context, key)
         if (!file.exists() || file.length() == 0L) return null
         val parsed = runCatching { parse(file.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
-        memCache[key] = parsed
+        memCache.put(key, parsed)
         return parsed
     }
 
     fun save(context: Context, sourceId: Long, mangaUrl: String, data: CachedMangaChapters) {
         if (mangaUrl.isBlank()) return
         val key = cacheKey(sourceId, mangaUrl)
-        val prev = memCache[key]
+        val prev = memCache.get(key)
         val merged = if (prev != null) {
             data.copy(
                 description = data.description?.takeIf { it.isNotBlank() } ?: prev.description,
@@ -85,7 +85,7 @@ object ChapterCache {
         } else {
             data
         }
-        memCache[key] = merged
+        memCache.put(key, merged)
         val appCtx = context.applicationContext
         ioExecutor.execute {
             runCatching {
@@ -101,7 +101,7 @@ object ChapterCache {
     }
 
     fun clearAll(context: Context) {
-        memCache.clear()
+        memCache.evictAll()
         cachedDir = null
         runCatching { File(context.cacheDir, "chapter_cache").deleteRecursively() }
     }

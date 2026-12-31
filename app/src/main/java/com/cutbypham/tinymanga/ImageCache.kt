@@ -24,7 +24,7 @@ object ImageCache {
     private const val TRIM_WRITE_INTERVAL = 40
     const val TOTAL_CAP_MB = 576
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
-    private val writesSinceTrim = AtomicInteger(0)
+    private val writesSinceTrim = ConcurrentHashMap<String, AtomicInteger>()
     private val trimRunning = AtomicBoolean(false)
     private val trimExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-cache-trim"))
     private val coverLocks = Array(64) { Any() }
@@ -94,15 +94,17 @@ object ImageCache {
         if (bytes.isEmpty()) return
         runCatching {
             val file = keyFile(context, bucket, url)
-            val tmp = File(file.parentFile, "${file.name}.tmp")
+            // Unique temp name to avoid races when two threads write the same key concurrently.
+            val tmp = File(file.parentFile, "${file.name}.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
             tmp.writeBytes(bytes)
             if (!tmp.renameTo(file)) {
                 file.writeBytes(bytes)
                 tmp.delete()
             }
             PageDecoder.invalidateValidatedFile(file)
-            if (writesSinceTrim.incrementAndGet() >= TRIM_WRITE_INTERVAL && trimRunning.compareAndSet(false, true)) {
-                writesSinceTrim.set(0)
+            val counter = writesSinceTrim.getOrPut(bucket) { AtomicInteger(0) }
+            if (counter.incrementAndGet() >= TRIM_WRITE_INTERVAL && trimRunning.compareAndSet(false, true)) {
+                counter.set(0)
                 val appCtx = context.applicationContext
                 val targetBucket = bucket
                 trimExecutor.execute {
@@ -185,64 +187,52 @@ object ImageCache {
             }.getOrNull()
         }
         if (bytes == null) return null
-        if (cached == null) putBytes(context, "covers", url, bytes)
 
         val decodeTarget = targetWidth.coerceAtLeast(96)
         val isAvif = PageDecoder.isAvifBytes(bytes)
+        var decoded: Bitmap? = null
         if (isAvif) {
-            PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.let { decoded ->
-                decoded.prepareToDraw()
-                coverMemCache.put(url, decoded)
-                return decoded
+            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth > 0) {
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
             }
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        if (!isAvif) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0) {
-            PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.let { decoded ->
-                decoded.prepareToDraw()
-                coverMemCache.put(url, decoded)
-                return decoded
-            }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                val decoded = runCatching {
-                    val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
-                    android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
-                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                        var s = 1
-                        while (info.size.width / (s * 2) >= decodeTarget) s *= 2
-                        if (s > 1) decoder.setTargetSampleSize(s)
-                    }
-                }.getOrNull()
-                if (decoded != null) {
-                    decoded.prepareToDraw()
-                    coverMemCache.put(url, decoded)
-                    return decoded
+        if (decoded == null && isAvif) {
+            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
+        }
+        if (decoded == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            decoded = runCatching {
+                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    var s = 1
+                    while (info.size.width / (s * 2) >= decodeTarget) s *= 2
+                    if (s > 1) decoder.setTargetSampleSize(s)
                 }
-            }
-            if (cached != null) {
+            }.getOrNull()
+        }
+        if (decoded == null) {
+            // Decode failed — delete unconditionally so no corrupt/HTML payload persists on disk.
+            if (cached == null) {
                 runCatching { keyFile(context, "covers", url).delete() }
             }
             android.util.Log.w("TinyMangaCover", "Cover decode failed (${bytes.size}B) for $url")
             return null
         }
-
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
-        if (decoded != null) {
-            decoded.prepareToDraw()
-            coverMemCache.put(url, decoded)
-            return decoded
-        }
-        return PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)?.also {
-            it.prepareToDraw()
-            coverMemCache.put(url, it)
-        }
+        // Only persist to disk after decode succeeds (prevents poisoned cache).
+        if (cached == null) putBytes(context, "covers", url, bytes)
+        decoded.prepareToDraw()
+        coverMemCache.put(url, decoded)
+        return decoded
     }
 
     @Suppress("DEPRECATION")
@@ -288,9 +278,19 @@ object ImageCache {
         ReaderMemoryCache.clear()
         PageListCache.clearAll(context)
         BrowseCache.clearAll(context)
+        ChapterCache.clearAll(context)
+        PageDecoder.clearValidatedCache()
+        // Delete directories first, then clear caches.
         runCatching { File(context.cacheDir, "img_cache").deleteRecursively() }
         runCatching { File(context.cacheDir, "ext_apks").deleteRecursively() }
         runCatching { File(context.cacheDir, "dl_tmp").deleteRecursively() }
+        runCatching { File(context.cacheDir, "cbz_tmp").deleteRecursively() }
+        // Sweep orphan comic_*.cbz temp files at cacheDir root.
+        context.cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("comic_") && f.name.endsWith(".cbz")) {
+                runCatching { f.delete() }
+            }
+        }
     }
 
     private fun trimBucket(context: Context, bucket: String) {

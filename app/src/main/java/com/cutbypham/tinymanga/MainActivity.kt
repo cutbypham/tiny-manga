@@ -35,6 +35,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -53,7 +54,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
@@ -62,9 +65,31 @@ class MainActivity : AppCompatActivity() {
 
     private val executor = Executors.newFixedThreadPool(3, AppThreads.factory("tm-main"))
     private val imageExecutor = Executors.newFixedThreadPool(4, AppThreads.factory("tm-main-img"))
+    /** Dedicated search executor so searches never starve the shared 3-thread main executor. */
+    private val searchExecutor = Executors.newFixedThreadPool(4, AppThreads.factory("tm-search"))
     private val mainHandler = Handler(Looper.getMainLooper())
     private var libExtSearchRunnable: Runnable? = null
     private val libExtSearchToken = AtomicInteger(0)
+    /** Currently running search pool + latch, so a newer query can cancel the older one. */
+    private var activeSearchPool: ExecutorService? = null
+    private var activeSearchLatch: CountDownLatch? = null
+    /** Debounced UI refresh so rapid search keystrokes don't re-filter on every frame. */
+    private val searchDebounceRunnable = Runnable {
+        when (currentTab) {
+            Tab.LIBRARY -> {
+                refreshUi()
+                scheduleLibraryExtensionSearch(searchQuery)
+            }
+            Tab.HISTORY -> refreshUi()
+            Tab.BROWSE -> {
+                if (searchQuery.isEmpty() && globalSearchActive) {
+                    exitBrowseGlobalSearch()
+                }
+                refreshUi()
+            }
+            Tab.MORE -> Unit
+        }
+    }
     private var hasResumedOnce = false
 
     private var currentTab = Tab.LIBRARY
@@ -281,6 +306,15 @@ class MainActivity : AppCompatActivity() {
         tvLibSelCount = findViewById(R.id.tvLibSelCount)
         mainBottomNav = findViewById(R.id.mainBottomNav)
         libSelectionDock = findViewById(R.id.libSelectionDock)
+
+        // Edge-to-edge system-bar insets (API 35+)
+        val mainRoot = window.decorView.findViewById<View>(android.R.id.content)
+        WindowInsetsHelper.applySystemBarInsets(
+            root = mainRoot,
+            topViews = listOf(mainTopBar),
+            bottomViews = listOf(mainBottomNav, mainThumbDock)
+        )
+        ViewCompat.requestApplyInsets(mainRoot)
 
         findViewById<ImageButton>(R.id.btnLibSelClose).setOnClickListener {
             selectedLibraryIds.clear()
@@ -509,20 +543,8 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 searchQuery = s?.toString()?.trim().orEmpty()
-                when (currentTab) {
-                    Tab.LIBRARY -> {
-                        refreshUi()
-                        scheduleLibraryExtensionSearch(searchQuery)
-                    }
-                    Tab.HISTORY -> refreshUi()
-                    Tab.BROWSE -> {
-                        if (searchQuery.isEmpty() && globalSearchActive) {
-                            exitBrowseGlobalSearch()
-                        }
-                        refreshUi()
-                    }
-                    Tab.MORE -> Unit
-                }
+                mainHandler.removeCallbacks(searchDebounceRunnable)
+                mainHandler.postDelayed(searchDebounceRunnable, 120L)
             }
         })
         etMainSearch.setOnEditorActionListener { _, actionId, _ ->
@@ -729,6 +751,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // auto_* demo/debug intents are debug-build only. Any third-party app can
+        // target exported MainActivity, so never let them drive navigation in release.
+        if (!BuildConfig.DEBUG) return
+
         if (intent.getBooleanExtra("auto_lib_select_demo", false)) {
             intent.removeExtra("auto_lib_select_demo")
             val entries = LibraryStore.loadAll(this).values
@@ -880,12 +906,18 @@ class MainActivity : AppCompatActivity() {
         val shownLibIds = displayedLibraryEntries.map { it.id }.toSet()
         libraryAdapter.submitExtSection("SEARCHING EXTENSIONS...", emptyList(), query, allLibIds)
 
-        executor.execute {
+        // Cancel any in-flight search from a previous token.
+        activeSearchPool?.shutdownNow()
+        activeSearchLatch = null
+
+        searchExecutor.execute {
+            val pool = Executors.newFixedThreadPool(minOf(3, sources.size))
+            activeSearchPool = pool
+            val latch = CountDownLatch(sources.size)
+            activeSearchLatch = latch
             val hits = java.util.Collections.synchronizedList(mutableListOf<GlobalSearchHit>())
             val seenKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             val doneCount = AtomicInteger(0)
-            val latch = CountDownLatch(sources.size)
-            val pool = Executors.newFixedThreadPool(minOf(3, sources.size))
             for (src in sources) {
                 pool.execute {
                     runCatching {
@@ -920,8 +952,15 @@ class MainActivity : AppCompatActivity() {
                     latch.countDown()
                 }
             }
-            latch.await()
-            pool.shutdownNow()
+            try {
+                latch.await(20, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                pool.shutdownNow()
+                if (activeSearchPool === pool) activeSearchPool = null
+                if (activeSearchLatch === latch) activeSearchLatch = null
+            }
         }
     }
 
@@ -1026,12 +1065,18 @@ class MainActivity : AppCompatActivity() {
         rvBrowseTab.adapter = globalSearchAdapter
         globalSearchAdapter.submit(emptyList(), query)
 
-        executor.execute {
+        // Cancel any in-flight search from a previous token.
+        activeSearchPool?.shutdownNow()
+        activeSearchLatch = null
+
+        searchExecutor.execute {
+            val pool = Executors.newFixedThreadPool(minOf(4, sources.size))
+            activeSearchPool = pool
+            val latch = CountDownLatch(sources.size)
+            activeSearchLatch = latch
             val hits = java.util.Collections.synchronizedList(mutableListOf<GlobalSearchHit>())
             val doneCount = AtomicInteger(0)
             val failCount = AtomicInteger(0)
-            val latch = CountDownLatch(sources.size)
-            val pool = Executors.newFixedThreadPool(minOf(4, sources.size))
             for (src in sources) {
                 pool.execute {
                     val outcome = runCatching {
@@ -1074,8 +1119,15 @@ class MainActivity : AppCompatActivity() {
                     latch.countDown()
                 }
             }
-            latch.await()
-            pool.shutdownNow()
+            try {
+                latch.await(20, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                pool.shutdownNow()
+                if (activeSearchPool === pool) activeSearchPool = null
+                if (activeSearchLatch === latch) activeSearchLatch = null
+            }
         }
     }
 
@@ -1245,9 +1297,9 @@ class MainActivity : AppCompatActivity() {
             }
             if (target != null) {
                 val realIdx = cached.chapters.indexOf(target).coerceAtLeast(0)
-                val urls = ArrayList(cached.chapters.map { it.url })
-                val names = ArrayList(cached.chapters.map { it.name })
-                val memos = ArrayList(cached.chapters.map { it.memo?.toString() ?: "" })
+                val chapterRefs = cached.chapters.map { ChapterSessionStore.ChapterRef(it.url, it.name, it.memo?.toString()) }
+                val sessionToken = System.currentTimeMillis().toString()
+                ChapterSessionStore.put(sessionToken, chapterRefs)
                 val offlineUri = ChapterDownloader.getCachedChapterUri(entry.title, target.name)
                 startActivity(Intent(this, ReaderActivity::class.java).apply {
                     if (offlineUri != null) {
@@ -1262,9 +1314,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, target.name)
                     putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, target.memo?.toString() ?: "")
                     putExtra(ReaderActivity.EXTRA_MANGA_TITLE, entry.title)
-                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
-                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
-                    putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                    putExtra(ReaderActivity.EXTRA_SESSION_TOKEN, sessionToken)
                     putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
                     putExtra(ReaderActivity.EXTRA_FROM_DETAIL, false)
                     if (autoShowHud) putExtra("auto_show_hud", true)
@@ -1446,86 +1496,6 @@ class MainActivity : AppCompatActivity() {
         ).show()
     }
 
-    private fun showLibraryMenu(entry: LibraryEntry) {
-        AlertDialog.Builder(this)
-            .setTitle(entry.title)
-            .setItems(arrayOf("Open", "Resume", "Check for updates", "Mark all read", "Remove from Library")) { _, which ->
-                when (which) {
-                    0 -> openLibraryEntry(entry)
-                    1 -> quickPlayLibraryEntry(entry, autoShowHud = false)
-                    2 -> checkSingleUpdate(entry)
-                    3 -> {
-                        LibraryStore.upsert(
-                            this,
-                            entry.copy(unreadCount = 0, updatedAt = ProgressStore.nowIso())
-                        )
-                        refreshUi()
-                    }
-                    4 -> {
-                        LibraryStore.remove(this, entry.id)
-                        refreshUi()
-                        Toast.makeText(this, "Removed ${entry.title}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            .show()
-    }
-
-    private fun checkSingleUpdate(entry: LibraryEntry) {
-        Toast.makeText(this, "Checking ${entry.title}...", Toast.LENGTH_SHORT).show()
-        executor.execute {
-            val src = ExtensionHost.getSource(entry.sourceId, this, entry.sourceName)
-            if (src == null) {
-                runOnUiThread {
-                    Toast.makeText(this, "Source not installed: ${entry.sourceName}", Toast.LENGTH_SHORT).show()
-                }
-                return@execute
-            }
-            val manga = SManga.create().apply {
-                url = entry.mangaUrl
-                title = entry.title
-            }
-            val res = runCatching {
-                SourceChapterFetcher.fetch(src, manga, entry.readChapterUrls, entry.readChapterKeys)
-            }.getOrNull()
-            runOnUiThread {
-                if (res == null) {
-                    Toast.makeText(this, "Update failed for ${entry.title}", Toast.LENGTH_SHORT).show()
-                    return@runOnUiThread
-                }
-                val allReadKeys = entry.readChapterKeys + res.discoveredReadKeys
-                ChapterCache.save(
-                    context = applicationContext,
-                    sourceId = entry.sourceId,
-                    mangaUrl = entry.mangaUrl,
-                    data = CachedMangaChapters(
-                        fetchedAtMs = System.currentTimeMillis(),
-                        rawCount = res.rawCount,
-                        description = res.mangaDetails?.description,
-                        thumbnailUrl = res.mangaDetails?.thumbnail_url ?: entry.thumbnailUrl,
-                        chapters = res.chapters
-                    )
-                )
-                val diff = LibraryStore.applyLibraryUpdate(
-                    context = this,
-                    seriesId = entry.id,
-                    chapters = res.chapters,
-                    discoveredReadKeys = res.discoveredReadKeys,
-                    thumbnailUrl = res.mangaDetails?.thumbnail_url
-                )
-                val unreadNow = res.chapters.count {
-                    !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, entry.readChapterKeys + res.discoveredReadKeys)
-                }
-                refreshUi()
-                Toast.makeText(
-                    this,
-                    if (diff > 0) "Found $diff new chapter(s)" else "Up to date ($unreadNow unread)",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
-
     private fun checkLibraryUpdates() {
         swipeRefreshLibrary.isRefreshing = false
         if (isUpdatingLibrary) {
@@ -1698,9 +1668,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (target != null) {
                     val realIdx = cached.chapters.indexOf(target).coerceAtLeast(0)
-                    val urls = ArrayList(cached.chapters.map { it.url })
-                    val names = ArrayList(cached.chapters.map { it.name })
-                    val memos = ArrayList(cached.chapters.map { it.memo?.toString() ?: "" })
+                    val chapterRefs = cached.chapters.map { ChapterSessionStore.ChapterRef(it.url, it.name, it.memo?.toString()) }
+                    val sessionToken = System.currentTimeMillis().toString()
+                    ChapterSessionStore.put(sessionToken, chapterRefs)
                     val offlineUri = ChapterDownloader.getCachedChapterUri(item.title, target.name)
                     startActivity(Intent(this, ReaderActivity::class.java).apply {
                         if (offlineUri != null) {
@@ -1715,9 +1685,7 @@ class MainActivity : AppCompatActivity() {
                         putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, target.name)
                         putExtra(ReaderActivity.EXTRA_CHAPTER_MEMO, target.memo?.toString() ?: "")
                         putExtra(ReaderActivity.EXTRA_MANGA_TITLE, item.title)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_URLS, urls)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_NAMES, names)
-                        putStringArrayListExtra(ReaderActivity.EXTRA_CHAPTER_MEMOS, memos)
+                        putExtra(ReaderActivity.EXTRA_SESSION_TOKEN, sessionToken)
                         putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, realIdx)
                         putExtra(ReaderActivity.EXTRA_FROM_DETAIL, false)
                     })
@@ -2015,6 +1983,10 @@ class MainActivity : AppCompatActivity() {
         val histPadBottom = ((if (showSearch || selectingHist) 10 else 72) * resources.displayMetrics.density).toInt()
         if (rvRecent.paddingBottom != histPadBottom) {
             rvRecent.setPadding(rvRecent.paddingLeft, rvRecent.paddingTop, rvRecent.paddingRight, histPadBottom)
+        }
+        val browsePadBottom = ((if (showSearch) 10 else 72) * resources.displayMetrics.density).toInt()
+        if (rvBrowseTab.paddingBottom != browsePadBottom) {
+            rvBrowseTab.setPadding(rvBrowseTab.paddingLeft, rvBrowseTab.paddingTop, rvBrowseTab.paddingRight, browsePadBottom)
         }
         if (selectingLib) libraryAdapter.clearExtSection()
         val showGlobalCta = currentTab == Tab.BROWSE && showSearch && searchQuery.isNotBlank() && !globalSearchActive

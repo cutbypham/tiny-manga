@@ -69,6 +69,15 @@ class WebViewActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         pbProgress = findViewById(R.id.pbWebProgress)
 
+        // Edge-to-edge system-bar insets (API 35+)
+        val webRoot = window.decorView.findViewById<View>(android.R.id.content)
+        WindowInsetsHelper.applySystemBarInsets(
+            root = webRoot,
+            topViews = listOf(etUrl),
+            bottomViews = emptyList()
+        )
+        webRoot.requestApplyInsets()
+
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 

@@ -65,7 +65,7 @@ object BackgroundPreloader {
                     val unread = res.chapters.count {
                         !SourceChapterFetcher.isChapterRead(it, entry.readChapterUrls, allKeys)
                     }
-                    LibraryStore.syncChapterStats(appCtx, entry.id, res.chapters.size, unread, res.discoveredReadKeys)
+                    LibraryStore.syncChapterStats(appCtx, entry.id, res.chapters.size, unread, res.discoveredReadKeys, hiddenOverride = entry.hidden)
                 }
 
                 // Pre-warm PageList + first 2 pages for top 2 titles

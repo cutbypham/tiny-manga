@@ -32,9 +32,12 @@ object CloudflareSolver {
     private val solveGate = ReentrantLock()
     private val lastSolvedAtByHost = ConcurrentHashMap<String, Long>()
     private val blockedUntilByHost = ConcurrentHashMap<String, Long>()
+    /** Snapshot of the cf_clearance value per host before solving, to detect stale cookies. */
+    private val preSolveClearanceByHost = ConcurrentHashMap<String, String>()
 
     private var activeToken: String? = null
     private var activeFuture: CompletableFuture<Boolean>? = null
+    private val activeLock = Any()
 
     fun hostOf(url: String): String? = runCatching { url.toHttpUrlOrNull()?.host }.getOrNull()
 
@@ -44,6 +47,27 @@ object CloudflareSolver {
         val allCookies = CookieManager.getInstance().getCookie("*").orEmpty()
         allCookies.contains("cf_clearance=", ignoreCase = true)
     }.getOrDefault(false)
+
+    /** Returns the current cf_clearance cookie value for the exact host (no wildcard "*" fallthrough). */
+    fun clearanceCookieValue(url: String): String = runCatching {
+        CookieManager.getInstance().getCookie(url)?.let { cookie ->
+            cookie.split(';').firstOrNull { it.trim().startsWith("cf_clearance=", ignoreCase = true) }
+                ?.substringAfter("=") ?: ""
+        } ?: ""
+    }.getOrDefault("")
+
+    /**
+     * Checks whether a fresh, non-stale cf_clearance cookie exists for [url].
+     * Returns true only if the cookie value differs from the pre-solve snapshot
+     * (i.e. a real solve happened, not a stale/expired cookie).
+     */
+    fun hasFreshClearanceCookie(url: String): Boolean {
+        val host = hostOf(url) ?: return false
+        val current = clearanceCookieValue(url)
+        if (current.isBlank()) return false
+        val pre = preSolveClearanceByHost[host]
+        return pre == null || current != pre
+    }
 
     fun solve(
         context: Context,
@@ -83,19 +107,27 @@ object CloudflareSolver {
             }
             val token = UUID.randomUUID().toString()
             val future = CompletableFuture<Boolean>()
-            activeToken = token
-            activeFuture = future
+            synchronized(activeLock) {
+                activeToken = token
+                activeFuture = future
+            }
             if (!launch(context, url, userAgent, host, token)) {
-                activeToken = null
-                activeFuture = null
+                synchronized(activeLock) {
+                    if (activeToken == token) {
+                        activeToken = null
+                        activeFuture = null
+                    }
+                }
                 setCooldown(host)
                 return false
             }
             Log.i(TAG, "Cloudflare challenge on $host, waiting for WebView verification")
             val ok = await(host, token, future)
-            if (!future.isDone) {
-                activeToken = null
-                activeFuture = null
+            synchronized(activeLock) {
+                if (activeToken == token) {
+                    activeToken = null
+                    activeFuture = null
+                }
             }
             return ok
         } finally {
@@ -137,9 +169,11 @@ object CloudflareSolver {
             }
             val remaining = deadline - SystemClock.elapsedRealtime()
             if (remaining <= 0L) {
-                if (activeToken == token) {
-                    activeToken = null
-                    activeFuture = null
+                synchronized(activeLock) {
+                    if (activeToken == token) {
+                        activeToken = null
+                        activeFuture = null
+                    }
                 }
                 future.complete(false)
                 setCooldown(host)
@@ -157,13 +191,19 @@ object CloudflareSolver {
     }
 
     fun submitResult(host: String, token: String, success: Boolean) {
-        if (activeToken != token) return
-        val future = activeFuture ?: return
-        activeToken = null
-        activeFuture = null
+        val (curToken, curFuture) = synchronized(activeLock) {
+            activeToken to activeFuture
+        }
+        if (curToken != token) return
+        val future = curFuture ?: return
+        synchronized(activeLock) {
+            activeToken = null
+            activeFuture = null
+        }
         if (success) {
             blockedUntilByHost.remove(host)
             lastSolvedAtByHost[host] = SystemClock.elapsedRealtime()
+            preSolveClearanceByHost.remove(host)
             Log.i(TAG, "Cloudflare verification passed for $host")
         } else {
             setCooldown(host)

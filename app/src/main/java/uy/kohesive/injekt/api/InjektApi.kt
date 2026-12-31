@@ -2,6 +2,7 @@ package uy.kohesive.injekt.api
 
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
+import java.util.concurrent.ConcurrentHashMap
 
 interface TypeReference<T> {
     val type: Type
@@ -24,7 +25,7 @@ interface InjektFactory {
 }
 
 object InjektScope : InjektFactory {
-    private val instances = mutableMapOf<Type, Any>()
+    private val instances = ConcurrentHashMap<Type, Any>()
 
     fun <T : Any> registerSingleton(clazz: Class<T>, instance: T) {
         instances[clazz] = instance

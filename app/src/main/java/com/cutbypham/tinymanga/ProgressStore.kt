@@ -2,11 +2,14 @@ package com.cutbypham.tinymanga
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ReadingProgress(
     val id: String,
@@ -38,6 +41,11 @@ object ProgressStore {
 
     @Volatile private var memCache: Map<String, ReadingProgress>? = null
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
+    private val mainHandler = Handler(Looper.getMainLooper())
+    /** Debounced write coalescing: multiple rapid saves batch into a single disk write. */
+    private val dirty = AtomicBoolean(false)
+    private val writeScheduled = AtomicBoolean(false)
+    private const val WRITE_DEBOUNCE_MS = 300L
 
     private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
 
@@ -183,16 +191,43 @@ object ProgressStore {
     private fun writeAll(context: Context, current: Map<String, ReadingProgress>) {
         val snapshot = current.toMap()
         memCache = snapshot
+        dirty.set(true)
+        scheduleWrite(context)
+    }
+
+    /** Force an immediate disk write of the current memCache (call on app backgrounding). */
+    fun flushNow(context: Context) {
+        if (!dirty.getAndSet(false)) return
+        val snapshot = memCache ?: loadAllRaw(context)
         val appCtx = context.applicationContext
         ioExecutor.execute {
-            val json = serialize(snapshot)
-            writeAtomic(localFile(appCtx), json)
-            val syncUri = getSyncUri(appCtx)
-            if (syncUri != null) {
-                runCatching {
-                    appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    }
+            performWrite(appCtx, snapshot)
+        }
+    }
+
+    private fun scheduleWrite(context: Context) {
+        if (writeScheduled.getAndSet(true)) return
+        mainHandler.postDelayed({
+            writeScheduled.set(false)
+            if (!dirty.getAndSet(false)) return@postDelayed
+            val snapshot = memCache ?: loadAllRaw(context)
+            val appCtx = context.applicationContext
+            ioExecutor.execute {
+                performWrite(appCtx, snapshot)
+            }
+        }, WRITE_DEBOUNCE_MS)
+    }
+
+    private fun performWrite(appCtx: Context, snapshot: Map<String, ReadingProgress>) {
+        val localJson = serialize(snapshot)
+        writeAtomic(localFile(appCtx), localJson)
+        val syncUri = getSyncUri(appCtx)
+        if (syncUri != null) {
+            val externalSnapshot = snapshot.filterValues { !it.hidden }
+            val externalJson = serialize(externalSnapshot)
+            runCatching {
+                appCtx.contentResolver.openOutputStream(syncUri, "wt")?.use { out ->
+                    out.write(externalJson.toByteArray(Charsets.UTF_8))
                 }
             }
         }

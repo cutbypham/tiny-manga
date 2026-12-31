@@ -56,11 +56,9 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_CHAPTER_NAME = "extra_chapter_name"
         const val EXTRA_CHAPTER_MEMO = "extra_chapter_memo"
         const val EXTRA_MANGA_TITLE = "extra_manga_title"
-        const val EXTRA_CHAPTER_URLS = "extra_chapter_urls"
-        const val EXTRA_CHAPTER_NAMES = "extra_chapter_names"
-        const val EXTRA_CHAPTER_MEMOS = "extra_chapter_memos"
         const val EXTRA_CHAPTER_INDEX = "extra_chapter_index"
         const val EXTRA_FROM_DETAIL = "extra_from_detail"
+        const val EXTRA_SESSION_TOKEN = "extra_session_token"
 
         private const val VIEW_TYPE_PAGE = 0
         private const val VIEW_TYPE_TRANSITION = 1
@@ -281,16 +279,16 @@ class ReaderActivity : AppCompatActivity() {
             }
         }
         val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
-        ViewCompat.setOnApplyWindowInsetsListener(hudOverlay) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            hudBottomBar.setPadding(
-                hudBottomBar.paddingLeft,
-                hudBottomBar.paddingTop,
-                hudBottomBar.paddingRight,
-                bars.bottom + (8 * resources.displayMetrics.density).toInt()
-            )
-            insets
-        }
+        val hudTopBar = findViewById<LinearLayout>(R.id.hudTopBar)
+
+        // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
+        WindowInsetsHelper.applySystemBarInsets(
+            root = readerViewport,
+            topViews = listOf(hudTopBar),
+            bottomViews = listOf(hudBottomBar, tvChapterNotice)
+        )
+        ViewCompat.requestApplyInsets(readerViewport)
+
         hudOverlay.setOnClickListener { toggleHud() }
         applyImmersiveMode(hideBars = true)
 
@@ -381,9 +379,24 @@ class ReaderActivity : AppCompatActivity() {
         onlineSourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
         mangaUrl = intent.getStringExtra(EXTRA_MANGA_URL).orEmpty()
         mangaThumb = intent.getStringExtra(EXTRA_MANGA_THUMB)?.ifBlank { null }
-        chapterUrls = intent.getStringArrayListExtra(EXTRA_CHAPTER_URLS) ?: emptyList()
-        chapterNames = intent.getStringArrayListExtra(EXTRA_CHAPTER_NAMES) ?: emptyList()
-        chapterMemos = intent.getStringArrayListExtra(EXTRA_CHAPTER_MEMOS) ?: emptyList()
+
+        // Load chapter list from in-process session store (binder-safe) instead of
+        // oversized Intent extras. Falls back to empty; next/prev simply disabled.
+        val sessionToken = intent.getStringExtra(EXTRA_SESSION_TOKEN)
+        val sessionChapters = if (sessionToken?.isNotBlank() == true) {
+            ChapterSessionStore.get(sessionToken)
+        } else null
+        if (sessionChapters != null) {
+            chapterUrls = sessionChapters.map { it.url }.toList()
+            chapterNames = sessionChapters.map { it.name }.toList()
+            chapterMemos = sessionChapters.map { it.memo.orEmpty() }.toList()
+        } else {
+            chapterUrls = emptyList()
+            chapterNames = emptyList()
+            chapterMemos = emptyList()
+        }
+        sessionToken?.let { ChapterSessionStore.remove(it) }
+
         val initialIdx = intent.getIntExtra(EXTRA_CHAPTER_INDEX, -1)
 
         val chapterUrl = intent.getStringExtra(EXTRA_CHAPTER_URL)
@@ -1444,6 +1457,33 @@ class ReaderActivity : AppCompatActivity() {
         persistProgress()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Recompute targetWidth on rotation so tiles render crisp at the new width.
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        streamAdapter?.let { adapter ->
+            val newAdapter = ReaderStreamAdapter(
+                targetWidth = screenWidth,
+                minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360),
+                generation = streamGeneration.get()
+            )
+            // Copy pending prefetch state is unnecessary; adapter is stateless besides config.
+            rvPages.adapter = newAdapter
+            streamAdapter = newAdapter
+            // Re-measure visible placeholders for the new width.
+            newAdapter.notifyDataSetChanged()
+        }
+        // Re-apply insets for the new orientation.
+        ViewCompat.requestApplyInsets(readerViewport)
+        // Preserve exact reading position.
+        val lm = rvPages.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+        val pos = lm?.findFirstVisibleItemPosition() ?: initialRestoreAdapterPos
+        if (pos != RecyclerView.NO_POSITION && lm != null) {
+            lm.scrollToPositionWithOffset(pos, currentScrollOffset)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         hideChapterNoticeRunnable?.let { uiHandler.removeCallbacks(it) }
@@ -1453,6 +1493,15 @@ class ReaderActivity : AppCompatActivity() {
         decodeExecutor.shutdownNow()
         chapterLoadExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
+        // Wait for in-flight decodes to finish before closing archives, to avoid
+        // ClosedChannelException / native crashes from ZipFile / FileChannel readers.
+        try {
+            decodeExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
+            chapterLoadExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
+            prefetchExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
         clearStreamSources()
         flushAllPendingAutoDeletes()
     }

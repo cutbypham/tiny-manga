@@ -14,11 +14,23 @@ import java.io.IOException
  *
  * Non-solvable blocks still fail cleanly with an IOException.
  */
+/**
+ * Key for tagging OkHttp requests that must NOT trigger an interactive Cloudflare WebView prompt.
+ * Background preloaders / updaters should tag requests with this to avoid stealing the screen.
+ */
+const val NO_CLOUDFLARE_PROMPT_TAG = "NoCloudflarePrompt"
+
 class CloudflareInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
         if (!isCloudflareChallenge(response)) return response
+        // Background-tagged requests must never launch an interactive WebView.
+        val tag = request.tag()
+        if (tag != null && tag == NO_CLOUDFLARE_PROMPT_TAG) {
+            response.close()
+            throw IOException("Cloudflare challenge blocked (background request)")
+        }
         val challengeUrl = response.request.url.toString()
         val status = response.code
         val mitigated = response.header("cf-mitigated")

@@ -170,6 +170,19 @@ object StorageManager {
         writer: (OutputStream) -> Unit
     ): Uri? {
         val resolver = context.contentResolver
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+
+        // Write to a staging ".part" document first so the previous valid file is
+        // never destroyed if the create/write fails (low disk, revoked grant, etc.).
+        val stagingName = "$fileName.part"
+        val stagingUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, stagingName)
+            ?: return null
+        resolver.openOutputStream(stagingUri)?.use { out ->
+            writer(out)
+            out.flush()
+        } ?: error("Cannot open SAF output stream for $stagingName")
+
+        // Only now delete the old document — staging is verified complete.
         findChildDocId(context, treeUri, parentDocId, fileName)?.let { oldId ->
             runCatching {
                 DocumentsContract.deleteDocument(
@@ -178,13 +191,27 @@ object StorageManager {
                 )
             }
         }
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+
+        // Create final document and copy from staging.
         val docUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, fileName)
             ?: return null
         resolver.openOutputStream(docUri)?.use { out ->
-            writer(out)
+            resolver.openInputStream(stagingUri)?.use { input ->
+                input.copyTo(out, bufferSize = 64 * 1024)
+            }
             out.flush()
         } ?: error("Cannot open SAF output stream for $fileName")
+
+        // Clean up staging document.
+        findChildDocId(context, treeUri, parentDocId, stagingName)?.let { stagingId ->
+            runCatching {
+                DocumentsContract.deleteDocument(
+                    resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(treeUri, stagingId)
+                )
+            }
+        }
+
         return docUri
     }
 }

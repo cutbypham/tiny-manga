@@ -89,45 +89,51 @@ private class FileChannelZipComicSource(context: Context, uri: Uri) : ComicSourc
     private val lock = Any()
 
     init {
-        val fileSize = channel.size()
-        if (fileSize < 22L) error("Archive too small")
+        try {
+            val fileSize = channel.size()
+            if (fileSize < 22L) error("Archive too small")
 
-        val tailSize = minOf(fileSize, 65557L).toInt()
-        val tailStart = fileSize - tailSize
-        val tailBytes = readExact(tailStart, tailSize)
-        val eocdPos = findEocd(tailBytes) ?: error("ZIP EOCD not found")
+            val tailSize = minOf(fileSize, 65557L).toInt()
+            val tailStart = fileSize - tailSize
+            val tailBytes = readExact(tailStart, tailSize)
+            val eocdPos = findEocd(tailBytes) ?: error("ZIP EOCD not found")
 
-        val eocd = ByteBuffer.wrap(tailBytes, eocdPos, tailBytes.size - eocdPos).order(ByteOrder.LITTLE_ENDIAN)
-        val cdSize = eocd.getInt(12).toLong() and 0xFFFFFFFFL
-        val cdOffset = eocd.getInt(16).toLong() and 0xFFFFFFFFL
-        if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL || cdOffset + cdSize > fileSize) {
-            error("ZIP64 or invalid central directory")
-        }
-
-        val cdBytes = readExact(cdOffset, cdSize.toInt())
-        val cdBuf = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
-        val parsed = mutableListOf<Entry>()
-        var p = 0
-        while (p + 46 <= cdBytes.size) {
-            val sig = cdBuf.getInt(p)
-            if (sig != 0x02014b50) break
-            val method = cdBuf.getShort(p + 10).toInt() and 0xFFFF
-            val compSize = cdBuf.getInt(p + 20).toLong() and 0xFFFFFFFFL
-            val uncompSize = cdBuf.getInt(p + 24).toLong() and 0xFFFFFFFFL
-            val nameLen = cdBuf.getShort(p + 28).toInt() and 0xFFFF
-            val extraLen = cdBuf.getShort(p + 30).toInt() and 0xFFFF
-            val commentLen = cdBuf.getShort(p + 32).toInt() and 0xFFFF
-            val localOff = cdBuf.getInt(p + 42).toLong() and 0xFFFFFFFFL
-            val nameStart = p + 46
-            if (nameStart + nameLen > cdBytes.size) break
-            val name = String(cdBytes, nameStart, nameLen, Charsets.UTF_8)
-            if (!name.endsWith('/') && ComicSourceLoader.isImageName(name) && (method == 0 || method == 8)) {
-                parsed.add(Entry(name, method, compSize, uncompSize, localOff))
+            val eocd = ByteBuffer.wrap(tailBytes, eocdPos, tailBytes.size - eocdPos).order(ByteOrder.LITTLE_ENDIAN)
+            val cdSize = eocd.getInt(12).toLong() and 0xFFFFFFFFL
+            val cdOffset = eocd.getInt(16).toLong() and 0xFFFFFFFFL
+            if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL || cdOffset + cdSize > fileSize) {
+                error("ZIP64 or invalid central directory")
             }
-            p = nameStart + nameLen + extraLen + commentLen
+
+            val cdBytes = readExact(cdOffset, cdSize.toInt())
+            val cdBuf = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val parsed = mutableListOf<Entry>()
+            var p = 0
+            while (p + 46 <= cdBytes.size) {
+                val sig = cdBuf.getInt(p)
+                if (sig != 0x02014b50) break
+                val method = cdBuf.getShort(p + 10).toInt() and 0xFFFF
+                val compSize = cdBuf.getInt(p + 20).toLong() and 0xFFFFFFFFL
+                val uncompSize = cdBuf.getInt(p + 24).toLong() and 0xFFFFFFFFL
+                val nameLen = cdBuf.getShort(p + 28).toInt() and 0xFFFF
+                val extraLen = cdBuf.getShort(p + 30).toInt() and 0xFFFF
+                val commentLen = cdBuf.getShort(p + 32).toInt() and 0xFFFF
+                val localOff = cdBuf.getInt(p + 42).toLong() and 0xFFFFFFFFL
+                val nameStart = p + 46
+                if (nameStart + nameLen > cdBytes.size) break
+                val name = String(cdBytes, nameStart, nameLen, Charsets.UTF_8)
+                if (!name.endsWith('/') && ComicSourceLoader.isImageName(name) && (method == 0 || method == 8)) {
+                    parsed.add(Entry(name, method, compSize.coerceIn(0, 64L * 1024L * 1024L), uncompSize.coerceIn(0, 64L * 1024L * 1024L), localOff))
+                }
+                p = nameStart + nameLen + extraLen + commentLen
+            }
+            if (parsed.isEmpty()) error("No supported image entries in ZIP")
+            entries = parsed.sortedWith(compareBy(NaturalSort) { it.name })
+        } catch (t: Throwable) {
+            runCatching { channel.close() }
+            runCatching { pfd.close() }
+            throw t
         }
-        if (parsed.isEmpty()) error("No supported image entries in ZIP")
-        entries = parsed.sortedWith(compareBy(NaturalSort) { it.name })
     }
 
     private fun readExact(offset: Long, length: Int): ByteArray {
@@ -176,6 +182,7 @@ private class FileChannelZipComicSource(context: Context, uri: Uri) : ComicSourc
             val out = ByteArrayOutputStream(entry.uncompSize.toInt().coerceIn(4096, 8 * 1024 * 1024))
             val tmp = ByteArray(16 * 1024)
             while (!inflater.finished()) {
+                if (inflater.needsDictionary()) break
                 val n = inflater.inflate(tmp)
                 if (n > 0) out.write(tmp, 0, n)
                 else if (inflater.needsInput()) break
@@ -201,7 +208,8 @@ private class CbzComicSource(context: Context, uri: Uri) : ComicSource {
     override val title: String = ComicSourceLoader.getDisplayName(context, uri)
         .replace(Regex("\\.(cbz|zip)$", RegexOption.IGNORE_CASE), "")
 
-    private val cachedArchive: File = File.createTempFile("comic_", ".cbz", context.cacheDir)
+    private val tmpDir = File(context.cacheDir, "cbz_tmp").apply { mkdirs() }
+    private val cachedArchive: File = File.createTempFile("comic_", ".cbz", tmpDir)
     private val zipFile: ZipFile
     private val entryNames: List<String>
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical">
@@ -69,7 +70,7 @@
             android:padding="7dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_trash"
-            android:tint="#FFA1A1AA"
+            app:tint="#FFA1A1AA"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -180,7 +181,7 @@
                 android:padding="11dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_search"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
         </LinearLayout>
 
         <!-- Floating 3s Undo bar for deleted history -->
@@ -295,7 +296,7 @@
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_close"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
         </LinearLayout>
     </LinearLayout>
 
@@ -329,7 +330,7 @@
                 android:layout_width="21dp"
                 android:layout_height="21dp"
                 android:src="@drawable/ic_library"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
         </LinearLayout>
 
         <LinearLayout
@@ -347,7 +348,7 @@
                 android:layout_width="21dp"
                 android:layout_height="21dp"
                 android:src="@drawable/ic_history"
-                android:tint="#FF52525B" />
+                app:tint="#FF52525B" />
         </LinearLayout>
 
         <LinearLayout
@@ -365,7 +366,7 @@
                 android:layout_width="21dp"
                 android:layout_height="21dp"
                 android:src="@drawable/ic_browse"
-                android:tint="#FF52525B" />
+                app:tint="#FF52525B" />
         </LinearLayout>
 
         <LinearLayout
@@ -383,7 +384,7 @@
                 android:layout_width="21dp"
                 android:layout_height="21dp"
                 android:src="@drawable/ic_settings"
-                android:tint="#FF52525B" />
+                app:tint="#FF52525B" />
         </LinearLayout>
     </LinearLayout>
 
@@ -418,7 +419,7 @@
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_close"
-                android:tint="#FFFAFAFA" />
+                app:tint="#FFFAFAFA" />
 
             <TextView
                 android:id="@+id/tvLibSelCount"
