@@ -5,6 +5,15 @@
   <blockquote>~5.7 MiB. Smaller than a single chapter, and somehow still faster than waiting for weekly releases.</blockquote>
 </div>
 
+## TL;DR Features
+
+- **One-handed OLED UI:** Floating search thumb pill, bottom search, sticky Detail bar (`Resume | Save | Sort | ⋮`), double-tap History to jump back into your last chapter.
+- **3 AM reading:** Pure `#000000` black, 32-bit `ARGB_8888` vertical webtoon reader, pinch-to-zoom, right-edge scrubber rail, 0–70% OLED Night Dimmer.
+- **Fast & featherweight:** ~5.7 MiB APK, pure Kotlin + Views (zero Compose), zero-copy CBZ streaming, 576 MB split disk cache.
+- **Bring your own sources:** Local `.cbz` / image folders, Tachiyomi/Mihon `1.6` extensions, user-supplied `index.pb` repos, Syncthing progress sync.
+- **Homework mode:** Hidden profile — `FLAG_SECURE` blocks Recents/screenshots, auto-locks when screen turns off, excluded from backups by default.
+- **Infinite scroll:** Browse tab loads more automatically as you scroll — no "Load more" button.
+
 ## Screenshots
 
 <table>
@@ -24,15 +33,17 @@
 
 *Demo artwork shown in screenshots is original placeholder art created for this README. No sources or copyrighted content are bundled.*
 
-## Why tiny-manga?
+## Homework Mode (Private Profile)
 
-- **One-handed OLED UI:** Passive top headers, a single floating `[ 🔍 ]` thumb pill, bottom search with a unified 2-column Library + 3-column extension results grid, a sticky bottom Detail bar (`Resume | Save | Sort | ⋮`), bottom-anchored OLED filter/action sheets, pull-to-refresh, and **double-tap History** to jump straight back into your last unfinished chapter.
-  *(Your thumb shouldn't need a gym membership just to reach the search bar.)*
-- **Built for 3 AM reading:** Pure `#000000` black, tile-per-item 32-bit `ARGB_8888` vertical webtoon reader (no muddy color banding), seamless chapter transitions with a 2s bottom pill, pinch-to-zoom, right-edge scrubber rail, and a **0-70% OLED Night Dimmer** overlay.
-  *(Zero trackers. The only thing judging your reading history at 3 AM is you.)*
-- **Fast & featherweight:** Pure Kotlin + Android Views (zero Compose), touch-down chapter prefetch, zero-copy CBZ streaming, and a **576 MB split disk cache** (64 MB covers + 512 MB pages).
-  *(Why did the bloated reader cross the road? It didn't, it's still compiling Compose.)*
-- **Bring your own sources & sync:** Read local `.cbz` archives or image folders, load user-installed Tachiyomi/Mihon `1.6`-compatible extensions, add user-supplied `index.pb` repos, save filter presets, and sync progress via plain JSON for **Syncthing**.
+A hidden reading profile for manga you don't want showing up in Recents, screenshots, or backups.
+
+- **FLAG_SECURE** on API 26+ — Recents previews and screenshots are blocked while unlocked.
+- **Auto-lock** — locks back to Main when you leave the app or turn the screen off.
+- **Hidden extensions & library** — entries are stored separately (`hw:` prefix) and never mixed with your Main library.
+- **Excluded from Syncthing backups** by default — your Homework progress never leaks to external sync unless you opt in.
+- **Grace window** — temporary auto-lock pause when installing/uninstalling extensions in Homework mode.
+
+Switch into Homework mode from Main; switch back anytime.
 
 ## Non-goals
 
@@ -45,7 +56,7 @@
 
 ## Progress Sync Format (`progress.json`)
 
-Keyed by normalized series title/ID (not tied to a single site URL) so your progress survives dead sources:
+Keyed by normalized series title/ID so your progress survives dead sources:
 
 ```json
 {
@@ -70,14 +81,14 @@ Requires JDK 17, Gradle 8.10+, and Android SDK 35.
 gradle assembleRelease
 ```
 
-## Status (`v0.20.37`)
+## Status (`v0.21.2`)
 
-- **Library & History:** 2-column cover grid with unread badges, `44dp` quick-play hitboxes, pull-to-refresh (banner progress, no stuck spinner), bottom multi-select dock, unified bottom search grid, and History list with double-tap-to-resume last unfinished chapter
-- **Browse & Filters:** 3-column thumbnail grid, bottom chip/search dock, `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets, `BrowseCache`, and combined English/Multi available extensions with `+ REPO` right below Installed
-- **Local & Offline:** zero-copy CBZ streaming (`FileChannel` / `ZipFile`), SAF image folders, and offline chapter downloads with atomic validated `.cbz` writes
-- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item vertical webtoon reader, seamless transitions, 2s chapter pill, fling-aware prefetch, Night Dimmer (0-70%), vertical/paged modes, bottom-aligned thumb scrubber rail, and binder-safe chapter handoff (no `TransactionTooLargeException` on long series)
-- **Extension host (`1.6` compat):** `PathClassLoader`, `suspend` `CatalogueSource`/`HttpSource`, `SManga`/`SChapter.memo`, `ConfigurableSource`, `OkHttp 5.3.0` + Brotli/Zstd, `Jsoup`, `RxJava 1`, user-supplied `index.pb` repos, `mihon://extension-store` deep-link support, sanitized APK installs with package verification
-- **Hardening (v0.21):** API 35 edge-to-edge system-bar insets on all screens, Homework mode `FLAG_SECURE` on API 26–32, profile-isolated sync/backups with Homework excluded from external export by default, exported `auto_*` debug intents gated to debug builds
+- **Library & History:** 2-column cover grid, `44dp` quick-play hitboxes, pull-to-refresh, bottom multi-select dock, double-tap History resume
+- **Browse & Filters:** 3-column grid, infinite scroll (no "Load more" button), `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets
+- **Local & Offline:** zero-copy CBZ streaming, SAF image folders, offline chapter downloads with atomic validated writes
+- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item reader, seamless transitions, Night Dimmer (0–70%), vertical/paged modes, binder-safe chapter handoff
+- **Extension host (`1.6` compat):** Tachiyomi/Mihon extensions, user-supplied `index.pb` repos, sanitized APK installs
+- **Homework mode:** `FLAG_SECURE` on API 26–32, profile-isolated sync/backups, auto-lock on screen off
 
 ## License
 
