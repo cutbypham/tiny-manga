@@ -131,21 +131,24 @@
             android:background="#F2000000"
             android:clickable="true"
             android:focusable="true"
-            android:orientation="vertical"
-            android:paddingTop="0dp"
-            android:paddingBottom="0dp">
+            android:orientation="vertical">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#FF26262B" />
 
             <LinearLayout
                 android:id="@+id/hudTopBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="#F2000000"
+                android:background="?android:attr/selectableItemBackground"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="10dp"
-                android:paddingTop="0dp"
+                android:paddingTop="4dp"
                 android:paddingBottom="4dp">
 
                 <ImageButton
