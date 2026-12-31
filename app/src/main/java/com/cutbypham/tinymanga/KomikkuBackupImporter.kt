@@ -1,7 +1,9 @@
 package com.cutbypham.tinymanga
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
+import org.json.JSONObject
 import java.io.InputStream
 import java.time.Instant
 import java.util.zip.GZIPInputStream
@@ -31,6 +33,7 @@ object KomikkuBackupImporter {
         // Pass 1: collect BackupCategory (field 2), BackupSource (field 101), BackupExtensionRepos (field 106), and hidden extension pkgs (field 199)
         val homeworkCatOrders = mutableSetOf(BackupManager.HOMEWORK_CATEGORY_ORDER)
         val hiddenExtPkgs = mutableSetOf<String>()
+        var settingsFromBackup: String? = null
         parseMessage(bytes, 0, bytes.size) { fn, wt, _, s, e ->
             if (fn == 2 && wt == 2) {
                 var catName = ""
@@ -60,6 +63,8 @@ object KomikkuBackupImporter {
             } else if (fn == BackupManager.FIELD_HIDDEN_EXT_PKGS && wt == 2) {
                 val pkg = bytes.decodeToString(s, e).trim()
                 if (pkg.isNotBlank()) hiddenExtPkgs.add(pkg)
+            } else if (fn == BackupManager.FIELD_SETTINGS && wt == 2) {
+                settingsFromBackup = bytes.decodeToString(s, e).trim()
             }
         }
         if (hiddenExtPkgs.isNotEmpty()) {
@@ -243,6 +248,30 @@ object KomikkuBackupImporter {
                         histCount++
                     }
                 }
+            }
+        }
+
+        // Restore app settings from backup
+        if (settingsFromBackup?.isNotBlank() == true) {
+            try {
+                val settings = JSONObject(settingsFromBackup)
+                val prefs = context.getSharedPreferences(BackupManager.PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                val keys = settings.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = settings.get(key)
+                    when (value) {
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Double -> editor.putString(key, value.toString())
+                        else -> editor.putString(key, value.toString())
+                    }
+                }
+                editor.apply()
+            } catch (_: Exception) {
+                // Ignore malformed settings; core data still restores
             }
         }
 

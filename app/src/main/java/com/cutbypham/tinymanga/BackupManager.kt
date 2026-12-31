@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -26,7 +27,7 @@ data class ExportSummary(
  * Zero external dependencies. Output is readable by KomikkuBackupImporter, Mihon, and Komikku.
  */
 object BackupManager {
-    private const val PREFS_NAME = "tiny_manga_prefs"
+    internal const val PREFS_NAME = "tiny_manga_prefs"
     private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
     private const val KEY_LAST_BACKUP_MS = "last_auto_backup_ms"
     private const val KEY_BACKUP_TREE_URI = "auto_backup_tree_uri"
@@ -36,6 +37,7 @@ object BackupManager {
     const val HOMEWORK_CATEGORY_NAME = "__tiny_homework__"
     const val HOMEWORK_CATEGORY_ORDER = 9999L
     const val FIELD_HIDDEN_EXT_PKGS = 199
+    const val FIELD_SETTINGS = 200
 
     private val fileFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm", Locale.ENGLISH)
         .withZone(ZoneId.systemDefault())
@@ -161,6 +163,7 @@ object BackupManager {
         val history = ProgressStore.loadAllRaw(context)
         val repos = ExtensionRepoClient.getRepos(context)
         val hiddenExtPkgs = ProfileManager.getHiddenExtensionPkgs(context)
+        val settingsJson = exportSettings(context)
 
         val allIds = (library.keys + history.keys).toSortedSet()
         val sources = linkedMapOf<Long, String>()
@@ -270,6 +273,11 @@ object BackupManager {
             writeStringField(rootOut, FIELD_HIDDEN_EXT_PKGS, pkg)
         }
 
+        // Export app settings so backup/restore preserves user preferences
+        if (settingsJson.isNotBlank()) {
+            writeStringField(rootOut, FIELD_SETTINGS, settingsJson)
+        }
+
         val gzOut = ByteArrayOutputStream()
         GZIPOutputStream(gzOut).use { it.write(rootOut.toByteArray()) }
         val gzBytes = gzOut.toByteArray()
@@ -308,5 +316,33 @@ object BackupManager {
         writeVarint(out, ((fieldNum shl 3) or 5).toLong())
         val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(value)
         out.write(buf.array())
+    }
+
+    /**
+     * Exports non-internal SharedPreferences as a JSON object for backup/restore.
+     * Skips runtime-only keys (backup timestamps, tree URI) that should not be restored.
+     */
+    private fun exportSettings(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val allKeys = prefs.all
+        val settings = JSONObject()
+        val skipKeys = setOf(
+            KEY_LAST_BACKUP_MS,
+            KEY_BACKUP_TREE_URI,
+            "auto_backup_tree_uri"
+        )
+        for ((key, value) in allKeys) {
+            if (key in skipKeys) continue
+            when (value) {
+                is Boolean -> settings.put(key, value)
+                is Int -> settings.put(key, value)
+                is Long -> settings.put(key, value)
+                is Float -> settings.put(key, value)
+                is Double -> settings.put(key, value)
+                is String -> settings.put(key, value)
+                else -> settings.put(key, value.toString())
+            }
+        }
+        return settings.toString()
     }
 }
