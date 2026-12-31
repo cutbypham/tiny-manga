@@ -21,7 +21,8 @@ data class ReadingProgress(
     val mangaUrl: String = "",
     val thumbnailUrl: String? = null,
     val chapterUrl: String = "",
-    val scrollOffset: Int = 0
+    val scrollOffset: Int = 0,
+    val totalPages: Int = 0
 )
 
 /**
@@ -116,7 +117,10 @@ object ProgressStore {
                 sourceName = entry.sourceName.ifBlank { existing.sourceName },
                 mangaUrl = entry.mangaUrl.ifBlank { existing.mangaUrl },
                 thumbnailUrl = entry.thumbnailUrl ?: existing.thumbnailUrl,
-                chapterUrl = entry.chapterUrl.ifBlank { existing.chapterUrl }
+                chapterUrl = entry.chapterUrl.ifBlank { existing.chapterUrl },
+                totalPages = if (entry.totalPages > 0) entry.totalPages
+                else if (normalizeId(entry.chapter) == normalizeId(existing.chapter)) existing.totalPages
+                else 0
             )
         } else {
             entry
@@ -226,7 +230,8 @@ object ProgressStore {
                 mangaUrl = obj.optString("mangaUrl", ""),
                 thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank { null },
                 chapterUrl = obj.optString("chapterUrl", ""),
-                scrollOffset = obj.optInt("scrollOffset", 0)
+                scrollOffset = obj.optInt("scrollOffset", 0),
+                totalPages = obj.optInt("totalPages", 0).coerceAtLeast(0)
             )
         }
         return result
@@ -248,6 +253,7 @@ object ProgressStore {
             if (!item.thumbnailUrl.isNullOrBlank()) obj.put("thumbnailUrl", item.thumbnailUrl)
             if (item.chapterUrl.isNotBlank()) obj.put("chapterUrl", item.chapterUrl)
             if (item.scrollOffset != 0) obj.put("scrollOffset", item.scrollOffset)
+            if (item.totalPages > 0) obj.put("totalPages", item.totalPages)
             itemsObj.put(id, obj)
         }
         val root = JSONObject()

@@ -641,8 +641,10 @@ class ReaderActivity : AppCompatActivity() {
                 )
 
                 val saved = ProgressStore.loadAll(this)[seriesId]
-                val sameChapter = saved != null &&
-                    ProgressStore.normalizeId(saved.chapter) == ProgressStore.normalizeId(chapterName)
+                val sameChapter = saved != null && (
+                    (currentChapterUrl.isNotBlank() && saved.chapterUrl == currentChapterUrl) ||
+                        ProgressStore.normalizeId(saved.chapter) == ProgressStore.normalizeId(chapterName)
+                    )
                 val initialExtra = if (intent.hasExtra(EXTRA_INITIAL_PAGE)) {
                     val v = intent.getIntExtra(EXTRA_INITIAL_PAGE, 0)
                     intent.removeExtra(EXTRA_INITIAL_PAGE)
@@ -1615,7 +1617,8 @@ class ReaderActivity : AppCompatActivity() {
                 mangaUrl = mangaUrl,
                 thumbnailUrl = mangaThumb,
                 chapterUrl = activeCh.chapterUrl,
-                scrollOffset = scrollOffset
+                scrollOffset = scrollOffset,
+                totalPages = activeCh.source.pageCount
             )
         )
     }

@@ -1414,7 +1414,20 @@ class MainActivity : AppCompatActivity() {
             return SourceChapterFetcher.isChapterRead(tmp, lib.readChapterUrls, lib.readChapterKeys)
         }
 
-        val unfinished = history.firstOrNull { !isProgressChapterRead(it, libMap[it.id]) }
+        fun isUnfinished(index: Int, item: ReadingProgress, lib: LibraryEntry?): Boolean {
+            if (item.totalPages > 0) {
+                return item.totalPages > 1 && item.page < item.totalPages - 1
+            }
+            return if (lib != null) {
+                !isProgressChapterRead(item, lib)
+            } else {
+                index == 0
+            }
+        }
+
+        val unfinished = history.withIndex()
+            .firstOrNull { (idx, item) -> isUnfinished(idx, item, libMap[item.id]) }
+            ?.value
         if (unfinished != null) {
             resumeExactHistoryItem(unfinished, libMap[unfinished.id])
             return
@@ -1426,7 +1439,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        Toast.makeText(this, "All recent chapters are finished", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "No unfinished chapters in history", Toast.LENGTH_SHORT).show()
     }
 
     private fun resumeExactHistoryItem(item: ReadingProgress, lib: LibraryEntry?) {
@@ -1470,6 +1483,19 @@ class MainActivity : AppCompatActivity() {
                     })
                     return
                 }
+            }
+            if (item.chapterUrl.isNotBlank()) {
+                startActivity(Intent(this, ReaderActivity::class.java).apply {
+                    putExtra(ReaderActivity.EXTRA_SOURCE_ID, srcId)
+                    putExtra(ReaderActivity.EXTRA_SOURCE_NAME, srcName)
+                    putExtra(ReaderActivity.EXTRA_MANGA_URL, mUrl)
+                    putExtra(ReaderActivity.EXTRA_MANGA_THUMB, thumb ?: "")
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_URL, item.chapterUrl)
+                    putExtra(ReaderActivity.EXTRA_CHAPTER_NAME, item.chapter)
+                    putExtra(ReaderActivity.EXTRA_MANGA_TITLE, item.title)
+                    putExtra(ReaderActivity.EXTRA_FROM_DETAIL, false)
+                })
+                return
             }
         } else if (!item.localUri.isNullOrBlank()) {
             startActivity(Intent(this, ReaderActivity::class.java).apply {
