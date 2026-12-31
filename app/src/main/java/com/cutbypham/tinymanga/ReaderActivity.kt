@@ -281,14 +281,6 @@ class ReaderActivity : AppCompatActivity() {
         val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
         val hudTopBar = findViewById<LinearLayout>(R.id.hudTopBar)
 
-        // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
-        WindowInsetsHelper.applySystemBarInsets(
-            root = readerViewport,
-            topViews = listOf(hudTopBar),
-            bottomViews = listOf(hudBottomBar, tvChapterNotice)
-        )
-        ViewCompat.requestApplyInsets(readerViewport)
-
         hudOverlay.setOnClickListener { toggleHud() }
         applyImmersiveMode(hideBars = true)
 
@@ -311,6 +303,14 @@ class ReaderActivity : AppCompatActivity() {
         btnReaderRetry = findViewById(R.id.btnReaderRetry)
         btnReaderWebView = findViewById(R.id.btnReaderWebView)
         btnReaderWebView.setOnClickListener { openCurrentChapterInWebView() }
+
+        // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
+        WindowInsetsHelper.applySystemBarInsets(
+            root = readerViewport,
+            topViews = listOf(hudTopBar),
+            bottomViews = listOf(hudBottomBar, tvChapterNotice)
+        )
+        ViewCompat.requestApplyInsets(readerViewport)
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         nightDimPercent = prefs.getInt(KEY_NIGHT_DIM, 0).coerceIn(0, 70)
