@@ -43,6 +43,22 @@ A hidden reading profile for manga you don't want showing up in Recents, screens
 - **Excluded from Syncthing backups** by default — your Homework progress never leaks to external sync unless you opt in.
 - **Grace window** — temporary auto-lock pause when installing/uninstalling extensions in Homework mode.
 
+### How to use Homework Mode
+
+1. **Go to the More tab** (bottom right of the main screen).
+2. **Tap the app version text** (`TINY-MANGA v0.21.x`) **3 times quickly**.
+   - You'll see a toast: *"Homework mode unlocked"*
+   - The app switches to the Library tab.
+3. **You're now in Homework mode.** Your hidden extensions and library entries appear here.
+4. **To exit:** Tap the **Homework Badge** (visible at the top of the screen while in Homework mode) — it locks back to Main. Or tap the version text 3 times again.
+
+### To hide an extension from Main (make it Homework-only)
+
+1. Go to **Extensions** or the source list.
+2. Open the menu on an extension.
+3. Tap **"Hide from Main (Homework only)"** — it moves to Homework only.
+4. Tap **"Show in Main"** to bring it back.
+
 Switch into Homework mode from Main; switch back anytime.
 
 ## Non-goals
