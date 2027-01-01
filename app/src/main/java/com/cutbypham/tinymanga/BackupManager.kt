@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -340,6 +341,7 @@ object BackupManager {
                 is Float -> settings.put(key, value)
                 is Double -> settings.put(key, value)
                 is String -> settings.put(key, value)
+                is Set<*> -> settings.put(key, JSONArray(value.mapNotNull { it as? String }.sorted()))
                 else -> settings.put(key, value.toString())
             }
         }

@@ -265,7 +265,22 @@ object KomikkuBackupImporter {
                         is Boolean -> editor.putBoolean(key, value)
                         is Int -> editor.putInt(key, value)
                         is Long -> editor.putLong(key, value)
-                        is Double -> editor.putString(key, value.toString())
+                        is org.json.JSONArray -> {
+                            val set = mutableSetOf<String>()
+                            for (i in 0 until value.length()) {
+                                val item = value.optString(i)
+                                if (item.isNotBlank()) set.add(item)
+                            }
+                            editor.putStringSet(key, set)
+                        }
+                        is String -> {
+                            if (key == ProfileManager.KEY_HIDDEN_EXT_PKGS || key == ExtensionRepoClient.KEY_REPOS) {
+                                // Legacy backups serialized StringSet prefs as "[a, b]" strings.
+                                editor.putStringSet(key, StringSetPrefs.parseLegacyString(value))
+                            } else {
+                                editor.putString(key, value)
+                            }
+                        }
                         else -> editor.putString(key, value.toString())
                     }
                 }

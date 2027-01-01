@@ -32,7 +32,7 @@ data class RepoExtensionItem(
  */
 object ExtensionRepoClient {
     private const val PREFS_NAME = "tiny_manga_prefs"
-    private const val KEY_REPOS = "user_extension_repos"
+    internal const val KEY_REPOS = "user_extension_repos"
     private const val CACHE_FILE = "repo_index_cache_v2.json"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
 
@@ -41,30 +41,28 @@ object ExtensionRepoClient {
     @Volatile var lastError: String? = null
 
     fun getRepos(context: Context): List<String> {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getStringSet(KEY_REPOS, emptySet()) ?: emptySet()
+        val raw = StringSetPrefs.read(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+            KEY_REPOS
+        )
         return raw.sorted()
     }
 
     fun addRepo(context: Context, url: String) {
         val clean = normalizeRepoUrl(url)
         if (clean.isEmpty()) return
-        val set = getRepos(context).toMutableSet()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val set = StringSetPrefs.read(prefs, KEY_REPOS).toMutableSet()
         set.add(clean)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putStringSet(KEY_REPOS, set)
-            .apply()
+        StringSetPrefs.write(prefs, KEY_REPOS, set)
         invalidateCache(context)
     }
 
     fun removeRepo(context: Context, url: String) {
-        val set = getRepos(context).toMutableSet()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val set = StringSetPrefs.read(prefs, KEY_REPOS).toMutableSet()
         set.remove(url)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putStringSet(KEY_REPOS, set)
-            .apply()
+        StringSetPrefs.write(prefs, KEY_REPOS, set)
         invalidateCache(context)
     }
 

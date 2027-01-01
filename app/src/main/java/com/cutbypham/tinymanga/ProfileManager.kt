@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object ProfileManager {
     private const val PREFS_NAME = "tiny_manga_prefs"
-    private const val KEY_HIDDEN_EXT_PKGS = "homework_ext_pkgs"
+    internal const val KEY_HIDDEN_EXT_PKGS = "homework_ext_pkgs"
     private const val INSTALL_GRACE_MS = 90_000L
 
     @Volatile
@@ -104,7 +104,7 @@ object ProfileManager {
 
     fun getHiddenExtensionPkgs(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getStringSet(KEY_HIDDEN_EXT_PKGS, emptySet())?.toSet() ?: emptySet()
+        return StringSetPrefs.read(prefs, KEY_HIDDEN_EXT_PKGS)
     }
 
     fun isExtensionHidden(context: Context, pkgName: String): Boolean =
@@ -113,21 +113,21 @@ object ProfileManager {
     fun setExtensionHidden(context: Context, pkgName: String, hidden: Boolean) {
         if (pkgName.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val next = (prefs.getStringSet(KEY_HIDDEN_EXT_PKGS, emptySet()) ?: emptySet()).toMutableSet()
+        val next = StringSetPrefs.read(prefs, KEY_HIDDEN_EXT_PKGS).toMutableSet()
         if (hidden) next.add(pkgName) else next.remove(pkgName)
-        prefs.edit().putStringSet(KEY_HIDDEN_EXT_PKGS, next).apply()
+        StringSetPrefs.write(prefs, KEY_HIDDEN_EXT_PKGS, next)
     }
 
     fun addHiddenExtensionPkgs(context: Context, pkgs: Collection<String>) {
         if (pkgs.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val next = (prefs.getStringSet(KEY_HIDDEN_EXT_PKGS, emptySet()) ?: emptySet()).toMutableSet()
+        val next = StringSetPrefs.read(prefs, KEY_HIDDEN_EXT_PKGS).toMutableSet()
         var changed = false
         for (pkg in pkgs) {
             if (pkg.isNotBlank() && next.add(pkg)) changed = true
         }
         if (changed) {
-            prefs.edit().putStringSet(KEY_HIDDEN_EXT_PKGS, next).apply()
+            StringSetPrefs.write(prefs, KEY_HIDDEN_EXT_PKGS, next)
         }
     }
 
