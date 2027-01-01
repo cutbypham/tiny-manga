@@ -10,6 +10,7 @@ import java.io.File
 import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class LibraryEntry(
     val id: String,
@@ -37,18 +38,51 @@ object LibraryStore {
     private const val FORMAT_VERSION = 1
 
     @Volatile private var memCache: Map<String, LibraryEntry>? = null
+    @Volatile private var mainProfileCache: Map<String, LibraryEntry> = emptyMap()
+    @Volatile private var homeworkProfileCache: Map<String, LibraryEntry> = emptyMap()
+    private val cacheVersion = AtomicLong(0L)
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
     private val mainHandler = Handler(Looper.getMainLooper())
     private val dirty = AtomicBoolean(false)
     private val writeScheduled = AtomicBoolean(false)
     private const val WRITE_DEBOUNCE_MS = 300L
 
+    val version: Long get() = cacheVersion.get()
+
+    private fun updateCaches(snapshot: Map<String, LibraryEntry>) {
+        val mainMap = HashMap<String, LibraryEntry>(snapshot.size)
+        val hwMap = HashMap<String, LibraryEntry>()
+        for (entry in snapshot.values) {
+            if (entry.hidden) hwMap[entry.id] = entry else mainMap[entry.id] = entry
+        }
+        mainProfileCache = mainMap
+        homeworkProfileCache = hwMap
+        memCache = snapshot
+        cacheVersion.incrementAndGet()
+    }
+
     private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
 
     fun preloadAsync(context: Context) {
         if (memCache != null) return
         val appCtx = context.applicationContext
-        ioExecutor.execute { runCatching { loadAllRaw(appCtx) } }
+        ioExecutor.execute {
+            runCatching {
+                loadAllRaw(appCtx)
+                // Warm top 6 visible Main library covers from disk into RAM so first frame has zero flash.
+                val topMain = mainProfileCache.values.sortedWith(
+                    compareBy<LibraryEntry> { if (it.unreadCount > 0) 0 else 1 }
+                        .thenBy { it.unreadCount }
+                        .thenBy { it.title.lowercase() }
+                ).take(6)
+                for (entry in topMain) {
+                    val thumb = entry.thumbnailUrl
+                    if (!thumb.isNullOrBlank()) {
+                        ImageCache.prewarmDiskCover(appCtx, thumb, 480)
+                    }
+                }
+            }
+        }
     }
 
     fun getSyncUri(context: Context): Uri? {
@@ -72,14 +106,13 @@ object LibraryStore {
         val merged = mutableMapOf<String, LibraryEntry>()
         mergeInto(merged, readFromFile(localFile(context)))
         val snapshot = merged.toMap()
-        memCache = snapshot
+        updateCaches(snapshot)
         return snapshot
     }
 
-    @Synchronized
     fun loadAll(context: Context): Map<String, LibraryEntry> {
-        val isHw = ProfileManager.isHomeworkMode
-        return loadAllRaw(context).values.filter { it.hidden == isHw }.associateBy { it.id }
+        if (memCache == null) loadAllRaw(context)
+        return if (ProfileManager.isHomeworkMode) homeworkProfileCache else mainProfileCache
     }
 
     fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
@@ -94,7 +127,7 @@ object LibraryStore {
                 val before = base.toMap()
                 mergeInto(base, remote)
                 if (base != before) {
-                    memCache = base.toMap()
+                    updateCaches(base.toMap())
                     writeAtomic(localFile(appCtx), serialize(base))
                     changed = true
                 }
@@ -292,7 +325,7 @@ object LibraryStore {
 
     private fun writeAll(context: Context, map: Map<String, LibraryEntry>) {
         val snapshot = map.toMap()
-        memCache = snapshot
+        updateCaches(snapshot)
         dirty.set(true)
         scheduleWrite(context)
     }

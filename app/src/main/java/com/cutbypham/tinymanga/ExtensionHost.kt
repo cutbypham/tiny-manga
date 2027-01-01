@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class InstalledExtension(
     val name: String,
@@ -45,6 +46,9 @@ object ExtensionHost {
     private val loadedByPkg = ConcurrentHashMap<String, Pair<String, InstalledExtension>>()
     @Volatile private var hasScanned = false
     @Volatile private var lastExtensions: List<InstalledExtension> = emptyList()
+    @Volatile private var lastScanElapsedMs: Long = 0L
+    private val packagesDirty = AtomicBoolean(false)
+    private val extVersion = AtomicLong(0L)
     private val preloadStarted = AtomicBoolean(false)
     private val extExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "tiny-manga-ext-host").apply {
@@ -56,6 +60,19 @@ object ExtensionHost {
     var pendingManga: eu.kanade.tachiyomi.source.model.SManga? = null
     var pendingChapter: eu.kanade.tachiyomi.source.model.SChapter? = null
     var pendingChapters: List<eu.kanade.tachiyomi.source.model.SChapter> = emptyList()
+
+    val version: Long get() = extVersion.get()
+
+    fun markPackagesDirty() {
+        packagesDirty.set(true)
+    }
+
+    fun consumeDirtyOrStale(maxAgeMs: Long = Long.MAX_VALUE): Boolean {
+        if (packagesDirty.getAndSet(false)) return true
+        if (!hasScanned) return true
+        return maxAgeMs != Long.MAX_VALUE &&
+            (android.os.SystemClock.elapsedRealtime() - lastScanElapsedMs) > maxAgeMs
+    }
 
     fun getLastInstalled(): List<InstalledExtension> = lastExtensions
 
@@ -206,8 +223,13 @@ object ExtensionHost {
         }
 
         val sorted = results.sortedBy { it.displayName.lowercase() }
+        val changed = !hasScanned || sorted.size != lastExtensions.size ||
+            sorted.map { it.pkgName to it.versionCode } != lastExtensions.map { it.pkgName to it.versionCode }
         lastExtensions = sorted
+        lastScanElapsedMs = android.os.SystemClock.elapsedRealtime()
+        packagesDirty.set(false)
         hasScanned = true
+        if (changed) extVersion.incrementAndGet()
         return sorted
     }
 

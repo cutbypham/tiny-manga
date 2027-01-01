@@ -23,6 +23,7 @@ class SourcePreferencesActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_source_prefs)
 
         val sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
@@ -30,12 +31,12 @@ class SourcePreferencesActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvPrefsTitle).text = sourceName
         findViewById<ImageButton>(R.id.btnPrefsBack).setOnClickListener { finish() }
 
-        // Edge-to-edge system-bar insets (API 35+)
+        // Edge-to-edge system-bar + keyboard (IME) insets across Android 13–16
         val prefsRoot = window.decorView.findViewById<View>(android.R.id.content)
         WindowInsetsHelper.applySystemBarInsets(
             root = prefsRoot,
-            topViews = listOf(findViewById(R.id.tvPrefsTitle)),
-            bottomViews = emptyList()
+            topViews = listOf(findViewById(R.id.prefsTopBar)),
+            imeBottomViews = listOf(findViewById(R.id.prefsContainer))
         )
         ViewCompat.requestApplyInsets(prefsRoot)
 

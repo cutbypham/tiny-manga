@@ -269,6 +269,7 @@
             android:focusable="true"
             android:fontFamily="monospace"
             android:gravity="center"
+            android:minHeight="48dp"
             android:paddingVertical="14dp"
             android:text="TINY-MANGA"
             android:textColor="#FF3F3F46"

@@ -111,8 +111,7 @@ object ReaderMemoryCache {
             }
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
             ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
-            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 bitmapCache.trimToSize(bitmapCache.maxSize() / 2)
             }
         }

@@ -281,7 +281,6 @@ class ReaderActivity : AppCompatActivity() {
             }
         }
         val hudBottomBar = findViewById<LinearLayout>(R.id.hudBottomBar)
-        val hudTopBar = findViewById<LinearLayout>(R.id.hudTopBar)
 
         hudOverlay.setOnClickListener { toggleHud() }
         applyImmersiveMode(hideBars = true)
@@ -307,10 +306,12 @@ class ReaderActivity : AppCompatActivity() {
         btnReaderWebView.setOnClickListener { openCurrentChapterInWebView() }
 
         // Always-visible root receives window insets (hudOverlay starts GONE, so it can't).
+        // hudTopBar lives inside hudBottomStack at the bottom, so it must NEVER receive top system-bar padding.
         WindowInsetsHelper.applySystemBarInsets(
             root = readerViewport,
-            topViews = listOf(hudTopBar),
-            bottomViews = listOf(hudBottomBar, tvChapterNotice)
+            topViews = emptyList(),
+            bottomViews = listOf(hudBottomBar),
+            bottomMarginViews = listOf(tvChapterNotice)
         )
         ViewCompat.requestApplyInsets(readerViewport)
 
@@ -1497,16 +1498,29 @@ class ReaderActivity : AppCompatActivity() {
         decodeExecutor.shutdownNow()
         chapterLoadExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
-        // Wait for in-flight decodes to finish before closing archives, to avoid
-        // ClosedChannelException / native crashes from ZipFile / FileChannel readers.
-        try {
-            decodeExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
-            chapterLoadExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
-            prefetchExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        val chaptersToClose = loadedChapters.toList()
+        loadedChapters.clear()
+        streamItems.clear()
+        val decExec = decodeExecutor
+        val chExec = chapterLoadExecutor
+        val preExec = prefetchExecutor
+        // Wait for in-flight decodes to finish before closing archives off the main thread so
+        // closing the reader never stalls UI reopen/return transitions.
+        Thread({
+            try {
+                decExec.awaitTermination(500, TimeUnit.MILLISECONDS)
+                chExec.awaitTermination(500, TimeUnit.MILLISECONDS)
+                preExec.awaitTermination(500, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            for (ch in chaptersToClose) {
+                runCatching { ch.source.close() }
+            }
+        }, "tm-reader-close").apply {
+            isDaemon = true
+            start()
         }
-        clearStreamSources()
         flushAllPendingAutoDeletes()
     }
 

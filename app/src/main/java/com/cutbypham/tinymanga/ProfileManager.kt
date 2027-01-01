@@ -52,11 +52,45 @@ object ProfileManager {
         activeActivities.removeAll { it.get() == null || it.get() === activity }
     }
 
+    private val isEmulatorDevice: Boolean by lazy {
+        val fp = android.os.Build.FINGERPRINT.lowercase()
+        val model = android.os.Build.MODEL.lowercase()
+        val hw = android.os.Build.HARDWARE.lowercase()
+        val prod = android.os.Build.PRODUCT.lowercase()
+        val mfg = android.os.Build.MANUFACTURER.lowercase()
+        val brand = android.os.Build.BRAND.lowercase()
+        val dev = android.os.Build.DEVICE.lowercase()
+        fp.startsWith("generic") ||
+            fp.startsWith("unknown") ||
+            fp.contains("emulator") ||
+            model.contains("emulator") ||
+            model.contains("android sdk built for") ||
+            model.contains("cuttlefish") ||
+            hw.contains("goldfish") ||
+            hw.contains("ranchu") ||
+            hw.contains("cutf") ||
+            prod.contains("sdk") ||
+            prod.contains("emulator") ||
+            prod.contains("cuttlefish") ||
+            prod.contains("cf_") ||
+            mfg.contains("genymotion") ||
+            (brand.startsWith("generic") && dev.startsWith("generic"))
+    }
+
     fun applyWindowSecurity(activity: Activity) {
         val apply = Runnable {
+            if (activity.isFinishing || activity.isDestroyed) return@Runnable
             if (isHomeworkMode) {
-                // Homework: always block Recents previews & screenshots on every API level (minSdk 26+).
-                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(false)
+                }
+                // Release builds and real physical devices always set FLAG_SECURE to block screenshots
+                // and Recents previews. Debug builds on streamed cloud emulators skip FLAG_SECURE so
+                // virtual-display video streaming doesn't black out the web preview, while Recents
+                // previews remain blocked via setRecentsScreenshotEnabled(false) above.
+                if (!BuildConfig.DEBUG || !isEmulatorDevice) {
+                    activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             } else {
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {

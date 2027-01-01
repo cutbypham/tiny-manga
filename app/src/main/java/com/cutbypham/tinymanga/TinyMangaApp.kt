@@ -33,6 +33,12 @@ class TinyMangaApp : Application() {
         }
     }
 
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            ExtensionHost.markPackagesDirty()
+        }
+    }
+
     override fun onCreate() {
         val t0 = SystemClock.elapsedRealtime()
         appCreateStartMs = t0
@@ -44,6 +50,15 @@ class TinyMangaApp : Application() {
         ReaderMemoryCache.init(this)
         runCatching {
             registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
+        runCatching {
+            val pkgFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            registerReceiver(packageChangeReceiver, pkgFilter)
         }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
@@ -71,6 +86,8 @@ class TinyMangaApp : Application() {
                 if (remaining <= 0) {
                     startedActivityCount.set(0)
                     if (!a.isChangingConfigurations) {
+                        LibraryStore.flushNow(applicationContext)
+                        ProgressStore.flushNow(applicationContext)
                         ProfileManager.lockToMain(force = false)
                     }
                 }

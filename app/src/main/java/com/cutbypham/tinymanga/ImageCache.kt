@@ -123,6 +123,60 @@ object ImageCache {
         return coverMemCache.get(url)?.takeIf { !it.isRecycled }
     }
 
+    /**
+     * Disk-only pre-decode of a cover thumbnail into RAM (zero network I/O).
+     * Used during app startup so first-frame Library covers hit memory immediately.
+     */
+    fun prewarmDiskCover(context: Context, url: String, targetWidth: Int = 480) {
+        if (url.isBlank()) return
+        if (coverMemCache.get(url)?.takeIf { !it.isRecycled } != null) return
+        val bytes = getBytes(context, "covers", url) ?: return
+        val bmp = decodeCoverBytes(bytes, targetWidth) ?: return
+        bmp.prepareToDraw()
+        val lock = coverLocks[url.hashCode() and 63]
+        synchronized(lock) {
+            if (coverMemCache.get(url)?.takeIf { !it.isRecycled } == null) {
+                coverMemCache.put(url, bmp)
+            }
+        }
+    }
+
+    private fun decodeCoverBytes(bytes: ByteArray, targetWidth: Int): Bitmap? {
+        val decodeTarget = targetWidth.coerceAtLeast(96)
+        val isAvif = PageDecoder.isAvifBytes(bytes)
+        var decoded: Bitmap? = null
+        if (isAvif) {
+            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth > 0) {
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+            }
+        }
+        if (decoded == null && isAvif) {
+            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
+        }
+        if (decoded == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            decoded = runCatching {
+                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    var s = 1
+                    while (info.size.width / (s * 2) >= decodeTarget) s *= 2
+                    if (s > 1) decoder.setTargetSampleSize(s)
+                }
+            }.getOrNull()
+        }
+        return decoded
+    }
+
     fun loadCoverBitmap(
         context: Context,
         url: String,
@@ -188,38 +242,7 @@ object ImageCache {
         }
         if (bytes == null) return null
 
-        val decodeTarget = targetWidth.coerceAtLeast(96)
-        val isAvif = PageDecoder.isAvifBytes(bytes)
-        var decoded: Bitmap? = null
-        if (isAvif) {
-            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
-        } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth > 0) {
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= decodeTarget) sample *= 2
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
-            }
-        }
-        if (decoded == null && isAvif) {
-            decoded = PageDecoder.decodeAvifBitmap(bytes, decodeTarget, Bitmap.Config.RGB_565)
-        }
-        if (decoded == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            decoded = runCatching {
-                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
-                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
-                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                    var s = 1
-                    while (info.size.width / (s * 2) >= decodeTarget) s *= 2
-                    if (s > 1) decoder.setTargetSampleSize(s)
-                }
-            }.getOrNull()
-        }
+        val decoded = decodeCoverBytes(bytes, targetWidth)
         if (decoded == null) {
             // Decode failed — delete unconditionally so no corrupt/HTML payload persists on disk.
             if (cached == null) {
@@ -242,8 +265,7 @@ object ImageCache {
             ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> coverMemCache.evictAll()
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
             ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
-            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> coverMemCache.trimToSize(coverMemCache.maxSize() / 2)
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> coverMemCache.trimToSize(coverMemCache.maxSize() / 2)
         }
     }
 

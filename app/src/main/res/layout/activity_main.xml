@@ -9,10 +9,12 @@
     <LinearLayout
         android:id="@+id/mainTopBar"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
+        android:minHeight="38dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="6dp">
 
         <TextView
             android:id="@+id/tvHeaderTitle"
@@ -309,7 +311,7 @@
     <LinearLayout
         android:id="@+id/mainBottomNav"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="wrap_content"
         android:background="#FF000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -318,7 +320,7 @@
         <LinearLayout
             android:id="@+id/tabLibrary"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="52dp"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Library"
@@ -336,7 +338,7 @@
         <LinearLayout
             android:id="@+id/tabHistory"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="52dp"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="History"
@@ -354,7 +356,7 @@
         <LinearLayout
             android:id="@+id/tabBrowse"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="52dp"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Browse"
@@ -372,7 +374,7 @@
         <LinearLayout
             android:id="@+id/tabMore"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="52dp"
             android:layout_weight="1"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="Settings"

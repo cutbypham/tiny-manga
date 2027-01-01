@@ -97,7 +97,7 @@ Requires JDK 17, Gradle 8.10+, and Android SDK 35.
 gradle assembleRelease
 ```
 
-## Status (`v0.21.2`)
+## Status (`v0.21.12`)
 
 - **Library & History:** 2-column cover grid, `44dp` quick-play hitboxes, pull-to-refresh, bottom multi-select dock, double-tap History resume
 - **Browse & Filters:** 3-column grid, infinite scroll (no "Load more" button), `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets

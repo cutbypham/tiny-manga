@@ -10,6 +10,7 @@ import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class ReadingProgress(
     val id: String,
@@ -40,12 +41,29 @@ object ProgressStore {
     private const val FORMAT_VERSION = 1
 
     @Volatile private var memCache: Map<String, ReadingProgress>? = null
+    @Volatile private var mainProfileCache: Map<String, ReadingProgress> = emptyMap()
+    @Volatile private var homeworkProfileCache: Map<String, ReadingProgress> = emptyMap()
+    private val cacheVersion = AtomicLong(0L)
     private val ioExecutor = Executors.newSingleThreadExecutor(AppThreads.factory("tm-store-io"))
     private val mainHandler = Handler(Looper.getMainLooper())
     /** Debounced write coalescing: multiple rapid saves batch into a single disk write. */
     private val dirty = AtomicBoolean(false)
     private val writeScheduled = AtomicBoolean(false)
     private const val WRITE_DEBOUNCE_MS = 300L
+
+    val version: Long get() = cacheVersion.get()
+
+    private fun updateCaches(snapshot: Map<String, ReadingProgress>) {
+        val mainMap = HashMap<String, ReadingProgress>(snapshot.size)
+        val hwMap = HashMap<String, ReadingProgress>()
+        for (entry in snapshot.values) {
+            if (entry.hidden) hwMap[entry.id] = entry else mainMap[entry.id] = entry
+        }
+        mainProfileCache = mainMap
+        homeworkProfileCache = hwMap
+        memCache = snapshot
+        cacheVersion.incrementAndGet()
+    }
 
     private fun rawKey(id: String, hidden: Boolean): String = if (hidden) "hw:$id" else id
 
@@ -92,14 +110,13 @@ object ProgressStore {
         val merged = mutableMapOf<String, ReadingProgress>()
         mergeInto(merged, readFromFile(localFile(context)))
         val snapshot = merged.toMap()
-        memCache = snapshot
+        updateCaches(snapshot)
         return snapshot
     }
 
-    @Synchronized
     fun loadAll(context: Context): Map<String, ReadingProgress> {
-        val isHw = ProfileManager.isHomeworkMode
-        return loadAllRaw(context).values.filter { it.hidden == isHw }.associateBy { it.id }
+        if (memCache == null) loadAllRaw(context)
+        return if (ProfileManager.isHomeworkMode) homeworkProfileCache else mainProfileCache
     }
 
     fun refreshFromSyncAsync(context: Context, onUpdated: () -> Unit) {
@@ -114,7 +131,7 @@ object ProgressStore {
                 val before = base.toMap()
                 mergeInto(base, remote)
                 if (base != before) {
-                    memCache = base.toMap()
+                    updateCaches(base.toMap())
                     writeAtomic(localFile(appCtx), serialize(base))
                     changed = true
                 }
@@ -190,7 +207,7 @@ object ProgressStore {
 
     private fun writeAll(context: Context, current: Map<String, ReadingProgress>) {
         val snapshot = current.toMap()
-        memCache = snapshot
+        updateCaches(snapshot)
         dirty.set(true)
         scheduleWrite(context)
     }

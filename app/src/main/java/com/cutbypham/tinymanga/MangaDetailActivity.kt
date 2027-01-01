@@ -118,6 +118,7 @@ class MangaDetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openStartMs = SystemClock.elapsedRealtime()
+        WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_manga_detail)
 
         sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
@@ -197,14 +198,14 @@ class MangaDetailActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBatchDownload).setOnClickListener { batchDownloadSelected() }
         btnBatchDelete.setOnClickListener { batchDeleteSelected() }
 
-        // Edge-to-edge system-bar insets (API 35+)
+        // Edge-to-edge system-bar insets across Android 13–16
         val detailRoot = window.decorView.findViewById<View>(android.R.id.content)
         WindowInsetsHelper.applySystemBarInsets(
             root = detailRoot,
-            topViews = listOf(tvDetailBarTitle),
-            bottomViews = listOf(detailBottomBar)
+            topViews = listOf(findViewById(R.id.detailTopBar)),
+            bottomViews = listOf(detailBottomBar, detailSelectionDock)
         )
-        detailRoot.requestApplyInsets()
+        androidx.core.view.ViewCompat.requestApplyInsets(detailRoot)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {

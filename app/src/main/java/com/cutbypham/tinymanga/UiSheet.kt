@@ -64,9 +64,11 @@ object UiSheet {
             decorView.setPadding(0, 0, 0, 0)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.BOTTOM)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             setDimAmount(0.65f)
         }
+        WindowInsetsHelper.applyDialogImeInsets(dialog.window, wrapper)
         return dialog
     }
 

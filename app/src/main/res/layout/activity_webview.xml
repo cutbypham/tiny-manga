@@ -7,12 +7,15 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/webTopBar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:background="#FF000000"
         android:gravity="center_vertical"
+        android:minHeight="48dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="6dp">
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="4dp">
 
         <ImageButton
             android:id="@+id/btnWebBack"

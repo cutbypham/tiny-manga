@@ -58,6 +58,7 @@ class WebViewActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_webview)
 
         autoSolve = intent.getBooleanExtra(EXTRA_AUTO_SOLVE, false)
@@ -69,14 +70,14 @@ class WebViewActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         pbProgress = findViewById(R.id.pbWebProgress)
 
-        // Edge-to-edge system-bar insets (API 35+)
+        // Edge-to-edge system-bar + keyboard (IME) insets across Android 13–16
         val webRoot = window.decorView.findViewById<View>(android.R.id.content)
         WindowInsetsHelper.applySystemBarInsets(
             root = webRoot,
-            topViews = listOf(etUrl),
-            bottomViews = emptyList()
+            topViews = listOf(findViewById(R.id.webTopBar)),
+            imeBottomViews = listOf(webView)
         )
-        webRoot.requestApplyInsets()
+        androidx.core.view.ViewCompat.requestApplyInsets(webRoot)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)

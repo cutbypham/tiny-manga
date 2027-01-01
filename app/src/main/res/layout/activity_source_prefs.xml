@@ -5,14 +5,17 @@
     android:layout_height="match_parent"
     android:background="#FF000000"
     android:orientation="vertical"
-    android:paddingHorizontal="16dp"
-    android:paddingTop="14dp">
+    android:paddingHorizontal="16dp">
 
     <LinearLayout
+        android:id="@+id/prefsTopBar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp">
 
         <ImageButton
             android:id="@+id/btnPrefsBack"

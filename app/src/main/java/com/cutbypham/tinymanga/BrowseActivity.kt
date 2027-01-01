@@ -98,6 +98,7 @@ class BrowseActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_browse)
 
         sourceId = intent.getLongExtra(EXTRA_SOURCE_ID, -1L)
@@ -152,14 +153,14 @@ class BrowseActivity : AppCompatActivity() {
         rv.layoutManager = glm
         rv.adapter = adapter
 
-        // Edge-to-edge system-bar insets (API 35+)
+        // Edge-to-edge system-bar + keyboard (IME) insets across Android 13–16
         val browseRoot = window.decorView.findViewById<View>(android.R.id.content)
         WindowInsetsHelper.applySystemBarInsets(
             root = browseRoot,
-            topViews = listOf(findViewById(R.id.tvBrowseTitle)),
-            bottomViews = listOf(rv)
+            topViews = listOf(findViewById(R.id.browseTopBar)),
+            imeBottomViews = listOf(findViewById(R.id.browseBottomDock))
         )
-        browseRoot.requestApplyInsets()
+        androidx.core.view.ViewCompat.requestApplyInsets(browseRoot)
 
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

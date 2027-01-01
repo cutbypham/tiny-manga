@@ -91,6 +91,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var hasResumedOnce = false
+    private var isImeVisible = false
+    private var currentImeBottom = 0
+    private var lastRenderedTab: Tab? = null
+    private var lastRenderedLibVer: Long = -1L
+    private var lastRenderedProgVer: Long = -1L
+    private var lastRenderedExtVer: Long = -1L
+    private var lastRenderedHw: Boolean? = null
+    private var lastRenderedSearchOpen: Boolean? = null
+    private var lastRenderedQuery: String? = null
+    private var lastRenderedSelCount: Int = -1
 
     private var currentTab = Tab.LIBRARY
     private var lastHistoryTabTapMs: Long = 0L
@@ -232,6 +242,7 @@ class MainActivity : AppCompatActivity() {
             executor.execute {
                 val res = KomikkuBackupImporter.importFromUri(this, uri)
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     val summary = res.getOrNull()
                     if (summary != null) {
                         Toast.makeText(
@@ -255,6 +266,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val createStartMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
+        WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_main)
 
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle)
@@ -307,12 +319,19 @@ class MainActivity : AppCompatActivity() {
         mainBottomNav = findViewById(R.id.mainBottomNav)
         libSelectionDock = findViewById(R.id.libSelectionDock)
 
-        // Edge-to-edge system-bar insets (API 35+)
+        // Unified edge-to-edge + IME insets across Android 13 (API 33) and Android 15+ (API 35+)
         val mainRoot = window.decorView.findViewById<View>(android.R.id.content)
         WindowInsetsHelper.applySystemBarInsets(
             root = mainRoot,
             topViews = listOf(mainTopBar),
-            bottomViews = listOf(mainBottomNav, mainThumbDock)
+            bottomViews = listOf(mainBottomNav, libSelectionDock),
+            onImeChanged = { visible, imeBottom, _ ->
+                if (isImeVisible != visible || currentImeBottom != imeBottom) {
+                    isImeVisible = visible
+                    currentImeBottom = imeBottom
+                    updateSearchKeyboardDock()
+                }
+            }
         )
         ViewCompat.requestApplyInsets(mainRoot)
 
@@ -372,8 +391,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     searchOpen -> closeSearch()
                     else -> {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
+                        if (isTaskRoot) {
+                            // Keep MainActivity warm in memory for instant reopen (onStop still auto-locks Homework mode)
+                            moveTaskToBack(true)
+                        } else {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                        }
                     }
                 }
             }
@@ -620,7 +644,7 @@ class MainActivity : AppCompatActivity() {
         tvAppVersion.text = "TINY-MANGA V${BuildConfig.VERSION_NAME}"
         tvAppVersion.setOnClickListener {
             val now = SystemClock.elapsedRealtime()
-            if (now - lastVersionTapMs > 1500L) versionTapCount = 0
+            if (now - lastVersionTapMs > 2000L) versionTapCount = 0
             lastVersionTapMs = now
             versionTapCount++
             if (versionTapCount >= 3) {
@@ -1551,18 +1575,62 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshUi()
-        val force = hasResumedOnce
+        val wasFirstResume = !hasResumedOnce
         hasResumedOnce = true
-        ExtensionHost.refreshAsync(applicationContext, forceRefresh = force) { next, changed ->
-            ProfileManager.onMainResumedAfterInstall(applicationContext, next)
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed && (changed || currentTab == Tab.BROWSE)) {
-                    refreshUi()
+
+        val selCount = selectedLibraryIds.size + selectedHistoryIds.size
+        val stateUnchanged = currentTab != Tab.MORE &&
+            lastRenderedTab == currentTab &&
+            lastRenderedLibVer == LibraryStore.version &&
+            lastRenderedProgVer == ProgressStore.version &&
+            lastRenderedExtVer == ExtensionHost.version &&
+            lastRenderedHw == ProfileManager.isHomeworkMode &&
+            lastRenderedSearchOpen == searchOpen &&
+            lastRenderedQuery == searchQuery &&
+            lastRenderedSelCount == selCount
+
+        if (!stateUnchanged) {
+            refreshUi()
+        } else {
+            updateSearchKeyboardDock()
+        }
+
+        val shouldScanExtensions = wasFirstResume ||
+            ExtensionHost.consumeDirtyOrStale(
+                maxAgeMs = if (currentTab == Tab.BROWSE) 60_000L else Long.MAX_VALUE
+            ) ||
+            ProfileManager.isAutoLockPausedForInstall()
+
+        if (shouldScanExtensions) {
+            ExtensionHost.refreshAsync(applicationContext, forceRefresh = !wasFirstResume) { next, changed ->
+                ProfileManager.onMainResumedAfterInstall(applicationContext, next)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed &&
+                        (changed || ExtensionHost.version != lastRenderedExtVer)
+                    ) {
+                        refreshUi()
+                    }
                 }
             }
         }
         if (currentTab == Tab.BROWSE) loadRepoExtensionsIfNeeded(forceRefresh = false)
+    }
+
+    private fun updateSearchKeyboardDock() {
+        val selecting = (currentTab == Tab.LIBRARY && selectedLibraryIds.isNotEmpty()) ||
+            (currentTab == Tab.HISTORY && selectedHistoryIds.isNotEmpty())
+        val showSearch = currentTab != Tab.MORE && searchOpen && !selecting
+        val dockOverKeyboard = showSearch && isImeVisible && currentImeBottom > 0
+        mainBottomNav.visibility = if (selecting || dockOverKeyboard) View.GONE else View.VISIBLE
+        val targetBottom = if (dockOverKeyboard) currentImeBottom else 0
+        if (mainSearchDock.paddingBottom != targetBottom) {
+            mainSearchDock.setPadding(
+                mainSearchDock.paddingLeft,
+                mainSearchDock.paddingTop,
+                mainSearchDock.paddingRight,
+                targetBottom
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -1975,6 +2043,7 @@ class MainActivity : AppCompatActivity() {
         val showSearch = currentTab != Tab.MORE && searchOpen && !selecting
         mainSearchDock.visibility = if (showSearch) View.VISIBLE else View.GONE
         mainThumbDock.visibility = if (currentTab == Tab.MORE || selecting || showSearch) View.GONE else View.VISIBLE
+        updateSearchKeyboardDock()
         btnDockSearch.visibility = View.VISIBLE
         val libPadBottom = ((if (showSearch || selectingLib) 10 else 72) * resources.displayMetrics.density).toInt()
         if (rvLibrary.paddingBottom != libPadBottom) {
@@ -2128,6 +2197,14 @@ class MainActivity : AppCompatActivity() {
                 refreshCacheStatus()
             }
         }
+        lastRenderedTab = currentTab
+        lastRenderedLibVer = LibraryStore.version
+        lastRenderedProgVer = ProgressStore.version
+        lastRenderedExtVer = ExtensionHost.version
+        lastRenderedHw = ProfileManager.isHomeworkMode
+        lastRenderedSearchOpen = searchOpen
+        lastRenderedQuery = searchQuery
+        lastRenderedSelCount = selectedLibraryIds.size + selectedHistoryIds.size
     }
 
     private fun IntArray?.orEmptyArray(): IntArray = this ?: IntArray(0)

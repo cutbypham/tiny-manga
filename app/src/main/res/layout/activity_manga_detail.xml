@@ -9,10 +9,12 @@
     <LinearLayout
         android:id="@+id/detailTopBar"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
+        android:minHeight="38dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="6dp">
 
         <TextView
             android:id="@+id/tvDetailBarTitle"
