@@ -2,11 +2,12 @@ name: Build & Release APK
 
 on:
   push:
+    branches: [ "main" ]
     tags: [ "v*" ]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional tag name to publish a GitHub Release (e.g. v0.15.0)"
+        description: "Optional tag name to publish a GitHub Release (e.g. v0.21.13)"
         required: false
         type: string
 
@@ -20,18 +21,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve release tag
+        id: meta
+        run: |
+          SHOULD_RELEASE="false"
+          SHOULD_BUILD="false"
+          TAG="${{ inputs.release_tag }}"
+          if [ -n "$TAG" ]; then
+            SHOULD_RELEASE="true"
+            SHOULD_BUILD="true"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VER="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)"
+            TAG="${VER:+v${VER}}"
+            TAG="${TAG:-${GITHUB_SHA::7}}"
+            SHOULD_BUILD="true"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_RELEASE="true"
+            SHOULD_BUILD="true"
+          else
+            VER="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)"
+            if [ -n "$VER" ]; then
+              TAG="v${VER}"
+              if [ -z "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+                SHOULD_RELEASE="true"
+                SHOULD_BUILD="true"
+              else
+                echo "Tag ${TAG} already exists on origin — skipping build and release."
+              fi
+            else
+              TAG="${GITHUB_SHA::7}"
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=$TAG should_build=$SHOULD_BUILD should_release=$SHOULD_RELEASE"
+
       - name: Set up JDK 17
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Gradle
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
 
       - name: Decode release keystore (optional)
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -45,35 +86,37 @@ jobs:
             echo "SIGNING_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "SIGNING_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           else
-            echo "No release keystore configured — building with debug signing config."
+            echo "No release keystore configured — ensuring fallback debug.keystore."
+            if [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v -keystore debug.keystore -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Build release APK
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         run: gradle assembleRelease --no-daemon
 
       - name: Package APK
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         id: pkg
         run: |
           mkdir -p dist
-          TAG="${{ inputs.release_tag }}"
-          if [ -z "$TAG" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          if [ -z "$TAG" ] || [[ ! "$TAG" =~ ^v.* ]]; then
-            TAG="${GITHUB_SHA::7}"
-          fi
+          TAG="${{ steps.meta.outputs.tag }}"
           cp app/build/outputs/apk/release/app-release.apk "dist/tiny-manga-${TAG}.apk"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
       - name: Upload APK artifact
+        if: ${{ steps.meta.outputs.should_build == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: tiny-manga-${{ steps.pkg.outputs.tag }}
           path: dist/*.apk
 
       - name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+        if: ${{ steps.meta.outputs.should_release == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
