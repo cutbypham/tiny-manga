@@ -47,6 +47,7 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_URI = "extra_uri"
         const val EXTRA_IS_TREE = "extra_is_tree"
         const val EXTRA_INITIAL_PAGE = "extra_initial_page"
+        const val EXTRA_INITIAL_SCROLL_OFFSET = "extra_initial_scroll_offset"
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_SOURCE_ID = "extra_source_id"
         const val EXTRA_SOURCE_NAME = "extra_source_name"
@@ -59,6 +60,7 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_CHAPTER_INDEX = "extra_chapter_index"
         const val EXTRA_FROM_DETAIL = "extra_from_detail"
         const val EXTRA_SESSION_TOKEN = "extra_session_token"
+        const val EXTRA_RESTORE_CHAPTER_LIST = "extra_restore_chapter_list"
 
         private const val VIEW_TYPE_PAGE = 0
         private const val VIEW_TYPE_TRANSITION = 1
@@ -96,13 +98,15 @@ class ReaderActivity : AppCompatActivity() {
             val tileIndex: Int = -1,
             val tileCount: Int = 1,
             val tileSrcWidth: Int = 0,
-            val tileSrcHeight: Int = 0
+            val tileSrcHeight: Int = 0,
+            val spreadHalf: Int = ZoomableImageView.HALF_WHOLE
         ) : ReaderItem() {
             override val stableId: Long =
                 (1L shl 60) or
-                    (((chapter.chapterIdx + 1).toLong() and 0xFFFFFL) shl 28) or
-                    ((pageIndex.toLong() and 0xFFFFL) shl 12) or
-                    ((tileIndex + 1).toLong() and 0xFFFL)
+                    (((chapter.chapterIdx + 1).toLong() and 0x7FFFFL) shl 30) or
+                    ((pageIndex.toLong() and 0xFFFFL) shl 14) or
+                    (((tileIndex + 1).toLong() and 0xFFFL) shl 2) or
+                    (spreadHalf.toLong() and 0x3L)
         }
 
         data class TransitionItem(
@@ -147,6 +151,9 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnModePaged: Button
     private lateinit var btnReaderBack: ImageButton
     private lateinit var btnHudWeb: ImageButton
+    private lateinit var btnReaderSettings: ImageButton
+    private lateinit var btnRotateSpread: Button
+    private lateinit var pagedThumbDock: LinearLayout
     private lateinit var nightDimOverlay: View
     private lateinit var tvChapterNotice: TextView
     private lateinit var seekNightDim: android.widget.SeekBar
@@ -156,6 +163,14 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var tvReaderMessage: TextView
     private lateinit var btnReaderRetry: Button
     private lateinit var btnReaderWebView: Button
+
+    private lateinit var readerSettings: ReaderSettings.Snapshot
+    private var currentColorFilter: android.graphics.ColorFilter? = null
+    private var volumeKeyDownConsumed: Boolean = false
+    private var tempLandscapeActive: Boolean = false
+    private val widePageKeys = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var autoFormatResolved: Boolean = true
+    private val autoDetectSignals = ConcurrentHashMap<Int, MangaFormatDetector.PageSignal>()
 
     private var nightDimPercent: Int = 0
     private var lastNonZeroDim: Int = 35
@@ -213,6 +228,7 @@ class ReaderActivity : AppCompatActivity() {
     private var pendingRestoreOffset: Boolean = false
     private var initialRestoreAdapterPos: Int = RecyclerView.NO_POSITION
     private var lastScrollDy: Int = 0
+    private var lastReaderWidthPx: Int = 0
 
     private var stripScale: Float = 1f
     private var stripTx: Float = 0f
@@ -259,6 +275,7 @@ class ReaderActivity : AppCompatActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         setContentView(R.layout.activity_reader)
+        lastReaderWidthPx = resources.displayMetrics.widthPixels
 
         readerViewport = findViewById(R.id.readerViewport)
         rvPages = findViewById(R.id.rvPages)
@@ -294,6 +311,9 @@ class ReaderActivity : AppCompatActivity() {
         btnNextChapter = findViewById(R.id.btnNextChapter)
         btnModeVertical = findViewById(R.id.btnModeVertical)
         btnModePaged = findViewById(R.id.btnModePaged)
+        btnRotateSpread = findViewById(R.id.btnRotateSpread)
+        btnRotateSpread.setOnClickListener { toggleTemporaryRotate() }
+        pagedThumbDock = findViewById(R.id.pagedThumbDock)
         nightDimOverlay = findViewById(R.id.nightDimOverlay)
         tvChapterNotice = findViewById(R.id.tvChapterNotice)
         seekNightDim = findViewById(R.id.seekNightDim)
@@ -311,9 +331,12 @@ class ReaderActivity : AppCompatActivity() {
             root = readerViewport,
             topViews = emptyList(),
             bottomViews = listOf(hudBottomBar),
-            bottomMarginViews = listOf(tvChapterNotice)
+            bottomMarginViews = listOf(tvChapterNotice, btnRotateSpread)
         )
         ViewCompat.requestApplyInsets(readerViewport)
+
+        readerSettings = ReaderSettings.load(this)
+        applyReaderVisualEffects()
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         nightDimPercent = prefs.getInt(KEY_NIGHT_DIM, 0).coerceIn(0, 70)
@@ -376,7 +399,11 @@ class ReaderActivity : AppCompatActivity() {
         btnReaderBack.setOnClickListener { backToDetail() }
         findViewById<LinearLayout>(R.id.hudTopBar).setOnClickListener { backToDetail() }
         btnModeVertical.setOnClickListener { setReadingMode(ProgressStore.MODE_VERTICAL) }
-        btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_LTR) }
+        btnModePaged.setOnClickListener { setReadingMode(ProgressStore.MODE_RTL) }
+        findViewById<ImageButton>(R.id.btnPagePrev).setOnClickListener { stepPage(-1) }
+        findViewById<ImageButton>(R.id.btnPageNext).setOnClickListener { stepPage(1) }
+        btnReaderSettings = findViewById(R.id.btnReaderSettings)
+        btnReaderSettings.setOnClickListener { showMangaOptionsSheet() }
         btnHudWeb = findViewById<ImageButton>(R.id.btnHudWeb)
         btnHudWeb.setOnClickListener { openCurrentChapterInWebView() }
 
@@ -401,6 +428,9 @@ class ReaderActivity : AppCompatActivity() {
             chapterMemos = emptyList()
         }
         sessionToken?.let { ChapterSessionStore.remove(it) }
+        if (sessionChapters == null && intent.getBooleanExtra(EXTRA_RESTORE_CHAPTER_LIST, false)) {
+            restoreChapterListAsync(onlineSourceId, mangaUrl)
+        }
 
         val initialIdx = intent.getIntExtra(EXTRA_CHAPTER_INDEX, -1)
 
@@ -430,34 +460,19 @@ class ReaderActivity : AppCompatActivity() {
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = false
 
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    // Instant zero-lag page turn when double-tap zoom is disabled (Mihon #3249).
+                    if (!readerSettings.doubleTapZoom && currentMode != ProgressStore.MODE_VERTICAL) {
+                        return dispatchReaderSingleTap(e)
+                    }
+                    return false
+                }
+
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    val child = rvPages.findChildViewUnder(e.x, e.y)
-                    if (child is ZoomableImageView && child.loadFailed) {
-                        val pos = rvPages.getChildAdapterPosition(child)
-                        val item = streamItems.getOrNull(pos) as? ReaderItem.PageItem
-                        if (item != null && pos != RecyclerView.NO_POSITION) {
-                            retryFailedPage(item, pos)
-                            return true
-                        }
+                    if (!readerSettings.doubleTapZoom && currentMode != ProgressStore.MODE_VERTICAL) {
+                        return true
                     }
-                    val retryBtn = child?.findViewById<View>(R.id.btnTransitionRetry)
-                    if (retryBtn != null && retryBtn.visibility == View.VISIBLE) {
-                        val hitRect = Rect()
-                        retryBtn.getGlobalVisibleRect(hitRect)
-                        if (hitRect.contains(e.rawX.toInt(), e.rawY.toInt())) {
-                            return false
-                        }
-                    }
-                    val w = rvPages.width
-                    if (w <= 0) return false
-                    val ratio = e.x / w.toFloat()
-                    val zone = when {
-                        ratio < 0.28f -> -1
-                        ratio > 0.72f -> 1
-                        else -> 0
-                    }
-                    handleTapZone(zone)
-                    return true
+                    return dispatchReaderSingleTap(e)
                 }
             }
         )
@@ -603,6 +618,24 @@ class ReaderActivity : AppCompatActivity() {
         lastOpenChapterMemo = chapterMemo
         lastOpenUri = uri
         lastOpenIsTree = isTree
+        LastScreenStore.saveReader(
+            context = this,
+            uri = uri?.toString(),
+            isTree = isTree,
+            sourceId = onlineSourceId,
+            sourceName = onlineSourceName,
+            mangaUrl = mangaUrl,
+            mangaThumb = mangaThumb,
+            chapterUrl = chapterUrl.orEmpty(),
+            chapterName = chapterLabel,
+            chapterMemo = chapterMemo,
+            mangaTitle = mangaTitle,
+            chapterIndex = targetIdx,
+            fromDetail = fromDetail,
+            page = intent.getIntExtra(EXTRA_INITIAL_PAGE, 0),
+            mode = intent.getStringExtra(EXTRA_MODE) ?: currentMode,
+            scrollOffset = intent.getIntExtra(EXTRA_INITIAL_SCROLL_OFFSET, 0)
+        )
 
         openStartMs = SystemClock.elapsedRealtime()
         firstPageLogged.set(false)
@@ -658,6 +691,8 @@ class ReaderActivity : AppCompatActivity() {
 
                 seriesTitle = mangaTitle.ifBlank { loaded.source.title }
                 seriesId = ProgressStore.normalizeId(seriesTitle)
+                readerSettings = ReaderSettings.load(this, seriesId)
+                applyReaderVisualEffects()
                 activeChapterIdx = loaded.chapterIdx
                 volatileActiveChapterIdx = activeChapterIdx
                 chapterName = loaded.chapterName
@@ -683,6 +718,41 @@ class ReaderActivity : AppCompatActivity() {
                     intent.removeExtra(EXTRA_INITIAL_PAGE)
                     v
                 } else null
+                val initialOffsetExtra = if (intent.hasExtra(EXTRA_INITIAL_SCROLL_OFFSET)) {
+                    intent.getIntExtra(EXTRA_INITIAL_SCROLL_OFFSET, 0).also {
+                        intent.removeExtra(EXTRA_INITIAL_SCROLL_OFFSET)
+                    }
+                } else null
+                val requestedMode = intent.getStringExtra(EXTRA_MODE) ?: saved?.mode
+                autoDetectSignals.clear()
+                var showAutoPagedNotice = false
+                if (requestedMode != null) {
+                    currentMode = if (requestedMode == ProgressStore.MODE_RTL || requestedMode == ProgressStore.MODE_LTR) {
+                        ProgressStore.MODE_RTL
+                    } else {
+                        ProgressStore.MODE_VERTICAL
+                    }
+                    autoFormatResolved = true
+                } else if (!readerSettings.autoDetectManga) {
+                    currentMode = ProgressStore.MODE_VERTICAL
+                    autoFormatResolved = true
+                } else {
+                    val genres = if (onlineSourceId != -1L && mangaUrl.isNotBlank()) {
+                        ChapterCache.load(this, onlineSourceId, mangaUrl)?.genres.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                    val genreMode = MangaFormatDetector.detectFromGenres(genres)
+                    if (genreMode != null) {
+                        currentMode = genreMode
+                        autoFormatResolved = true
+                        Log.i("TinyMangaPerf", "AutoDetectManga($seriesId): genre -> $genreMode (genres=$genres)")
+                        showAutoPagedNotice = genreMode == ProgressStore.MODE_RTL
+                    } else {
+                        currentMode = ProgressStore.MODE_VERTICAL
+                        autoFormatResolved = false
+                    }
+                }
                 val isFinishedRead = sameChapter && saved!!.page >= loaded.source.pageCount - 1 &&
                     loaded.source.pageCount > 1 && run {
                         val libEntry = LibraryStore.loadAll(this)[seriesId]
@@ -703,19 +773,15 @@ class ReaderActivity : AppCompatActivity() {
                 }.coerceIn(0, (loaded.source.pageCount - 1).coerceAtLeast(0))
                 volatileActivePageIndex = activePageIndex
 
-                if (initialExtra == null && sameChapter && !isFinishedRead && saved!!.scrollOffset != 0) {
+                if (initialExtra != null && initialOffsetExtra != null && currentMode == ProgressStore.MODE_VERTICAL) {
+                    currentScrollOffset = initialOffsetExtra
+                    pendingRestoreOffset = initialOffsetExtra != 0
+                } else if (initialExtra == null && sameChapter && !isFinishedRead && saved!!.scrollOffset != 0) {
                     currentScrollOffset = saved.scrollOffset
                     pendingRestoreOffset = true
                 } else {
                     currentScrollOffset = 0
                     pendingRestoreOffset = false
-                }
-
-                val requestedMode = intent.getStringExtra(EXTRA_MODE) ?: saved?.mode
-                currentMode = if (requestedMode == ProgressStore.MODE_LTR) {
-                    ProgressStore.MODE_LTR
-                } else {
-                    ProgressStore.MODE_VERTICAL
                 }
 
                 readerErrorBox.visibility = View.GONE
@@ -740,6 +806,9 @@ class ReaderActivity : AppCompatActivity() {
                     hudOverlay.visibility = View.VISIBLE
                 }
                 updateHud()
+                if (showAutoPagedNotice) {
+                    showChapterNotice("Auto: Paged (Manga)")
+                }
 
                 // Quietly start preloading both prev & next chapters shortly after opening
                 rvPages.postDelayed({
@@ -820,6 +889,18 @@ class ReaderActivity : AppCompatActivity() {
         return "$onlineSourceId|$seriesId|$idPart"
     }
 
+    private fun isWidePage(ch: LoadedChapter, pageIndex: Int): Boolean {
+        val key = "${ch.chapterKey}|$pageIndex"
+        if (widePageKeys.contains(key)) return true
+        val cached = ReaderMemoryCache.getPage(ch.chapterKey, pageIndex, resources.displayMetrics.widthPixels)
+        if (cached != null && cached.srcWidth > 0 && cached.srcHeight > 0) {
+            val wide = cached.srcWidth > cached.srcHeight * 1.15f
+            if (wide) widePageKeys.add(key)
+            return wide
+        }
+        return false
+    }
+
     private fun buildPageItemsForPage(ch: LoadedChapter, pageIndex: Int): List<ReaderItem.PageItem> {
         if (currentMode == ProgressStore.MODE_VERTICAL) {
             val cached = ReaderMemoryCache.getPage(ch.chapterKey, pageIndex, resources.displayMetrics.widthPixels)
@@ -827,6 +908,20 @@ class ReaderActivity : AppCompatActivity() {
                 return cached.tiles.mapIndexed { tIdx, bmp ->
                     ReaderItem.PageItem(ch, pageIndex, tIdx, cached.tiles.size, bmp.width, bmp.height)
                 }
+            }
+        } else if (isWidePage(ch, pageIndex)) {
+            when (readerSettings.spreadMode) {
+                // Virtual RTL spread split: RIGHT half first (index 0 in reverseLayout=true), then LEFT half.
+                ReaderSettings.SPREAD_SPLIT_RTL -> return listOf(
+                    ReaderItem.PageItem(ch, pageIndex, spreadHalf = ZoomableImageView.HALF_RIGHT),
+                    ReaderItem.PageItem(ch, pageIndex, spreadHalf = ZoomableImageView.HALF_LEFT)
+                )
+                // Whole spread first for unbroken panoramic reveal, then RIGHT half -> LEFT half.
+                ReaderSettings.SPREAD_WHOLE_SPLIT -> return listOf(
+                    ReaderItem.PageItem(ch, pageIndex, spreadHalf = ZoomableImageView.HALF_WHOLE),
+                    ReaderItem.PageItem(ch, pageIndex, spreadHalf = ZoomableImageView.HALF_RIGHT),
+                    ReaderItem.PageItem(ch, pageIndex, spreadHalf = ZoomableImageView.HALF_LEFT)
+                )
             }
         }
         return listOf(ReaderItem.PageItem(ch, pageIndex))
@@ -1098,6 +1193,9 @@ class ReaderActivity : AppCompatActivity() {
         streamItems[0] = firstItem.copy(state = TransitionState.READY, errorMessage = null)
         streamItems.addAll(0, prefix)
         loadedChapters.add(0, loadedPrev)
+        if (initialRestoreAdapterPos != RecyclerView.NO_POSITION) {
+            initialRestoreAdapterPos += insertCount
+        }
 
         adapter.notifyItemRangeInserted(0, insertCount)
         adapter.notifyItemChanged(insertCount)
@@ -1403,6 +1501,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun setReadingMode(mode: String) {
+        autoFormatResolved = true
         if (currentMode == mode) return
         val keepCh = activeChapterIdx
         val keepPage = activePageIndex
@@ -1457,39 +1556,82 @@ class ReaderActivity : AppCompatActivity() {
         btnNextChapter.alpha = if (hasNext) 1.0f else 0.28f
     }
 
+    private fun restoreChapterListAsync(sourceId: Long, mangaUrl: String) {
+        if (sourceId == -1L || mangaUrl.isBlank()) return
+        chapterLoadExecutor.execute {
+            val refs = runCatching {
+                ChapterCache.load(applicationContext, sourceId, mangaUrl)?.chapters?.map {
+                    ChapterSessionStore.ChapterRef(it.url, it.name, it.memo?.toString())
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+            if (refs.isEmpty()) return@execute
+            runOnUiThread {
+                if (isFinishing || isDestroyed || onlineSourceId != sourceId || this.mangaUrl != mangaUrl) return@runOnUiThread
+                chapterUrls = refs.map { it.url }
+                chapterNames = refs.map { it.name }
+                chapterMemos = refs.map { it.memo.orEmpty() }
+                if (loadedChapters.isNotEmpty()) {
+                    val anchorChapter = activeChapterIdx
+                    val anchorPage = activePageIndex
+                    rebuildAllStreamItemsFromLoaded()
+                    streamAdapter?.notifyDataSetChanged()
+                    val pos = adapterPosOf(anchorChapter, anchorPage)
+                    initialRestoreAdapterPos = pos
+                    applyLayoutMode(scrollToPos = pos, offset = currentScrollOffset)
+                }
+                updateChapterButtons()
+                ensureAdjacentChaptersLoaded()
+            }
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         persistProgress()
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        // Save the visible page and its offset before the adapter is rebuilt for the new size.
+        persistProgress()
+        val anchorChapterIdx = activeChapterIdx
+        val anchorPageIndex = activePageIndex
+        val anchorOffset = currentScrollOffset
         super.onConfigurationChanged(newConfig)
         // Recompute targetWidth on rotation so tiles render crisp at the new width.
         val screenWidth = resources.displayMetrics.widthPixels
         val screenHeight = resources.displayMetrics.heightPixels
-        streamAdapter?.let { adapter ->
+        val scaledOffset = if (currentMode == ProgressStore.MODE_VERTICAL && lastReaderWidthPx > 0) {
+            (anchorOffset.toLong() * screenWidth / lastReaderWidthPx).toInt()
+        } else {
+            0
+        }
+        lastReaderWidthPx = screenWidth
+        if (streamAdapter != null && loadedChapters.isNotEmpty()) {
+            rebuildAllStreamItemsFromLoaded()
             val newAdapter = ReaderStreamAdapter(
                 targetWidth = screenWidth,
                 minPlaceholderHeight = (screenHeight / 2).coerceAtLeast(360),
                 generation = streamGeneration.get()
             )
-            // Copy pending prefetch state is unnecessary; adapter is stateless besides config.
             rvPages.adapter = newAdapter
             streamAdapter = newAdapter
-            // Re-measure visible placeholders for the new width.
-            newAdapter.notifyDataSetChanged()
+            val targetPos = adapterPosOf(anchorChapterIdx, anchorPageIndex)
+            initialRestoreAdapterPos = targetPos
+            currentScrollOffset = scaledOffset
+            pendingRestoreOffset = currentMode == ProgressStore.MODE_VERTICAL && scaledOffset != 0
+            applyLayoutMode(scrollToPos = targetPos, offset = currentScrollOffset)
         }
         // Re-apply insets for the new orientation.
         ViewCompat.requestApplyInsets(readerViewport)
-        // Preserve exact reading position.
-        val lm = rvPages.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
-        val pos = lm?.findFirstVisibleItemPosition() ?: initialRestoreAdapterPos
-        if (pos != RecyclerView.NO_POSITION && lm != null) {
-            lm.scrollToPositionWithOffset(pos, currentScrollOffset)
+        rvPages.post {
+            if (!isFinishing && !isDestroyed && streamAdapter != null) {
+                persistProgress()
+            }
         }
     }
 
     override fun onDestroy() {
+        if (isFinishing) LastScreenStore.clearReader(this)
         super.onDestroy()
         hideChapterNoticeRunnable?.let { uiHandler.removeCallbacks(it) }
         streamGeneration.incrementAndGet()
@@ -1530,8 +1672,8 @@ class ReaderActivity : AppCompatActivity() {
         resetStripZoom()
 
         val lm = when (currentMode) {
-            ProgressStore.MODE_LTR -> {
-                LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false).also {
+            ProgressStore.MODE_RTL, ProgressStore.MODE_LTR -> {
+                LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, true).also {
                     it.isItemPrefetchEnabled = true
                     it.initialPrefetchItemCount = 4
                     snapHelper = PagerSnapHelper().also { s -> s.attachToRecyclerView(rvPages) }
@@ -1547,48 +1689,151 @@ class ReaderActivity : AppCompatActivity() {
         rvPages.layoutManager = lm
         streamAdapter?.setVertical(currentMode == ProgressStore.MODE_VERTICAL)
         if (scrollToPos != RecyclerView.NO_POSITION) {
-            if (currentMode == ProgressStore.MODE_VERTICAL && offset != 0) {
-                lm.scrollToPositionWithOffset(scrollToPos, offset)
-            } else {
+            val targetPage = streamItems.getOrNull(scrollToPos) as? ReaderItem.PageItem
+            val deferVerticalOffset = currentMode == ProgressStore.MODE_VERTICAL &&
+                pendingRestoreOffset && targetPage?.tileIndex == -1
+            if (deferVerticalOffset) {
+                // Placeholder pages have an estimated height. Decode first so a large saved
+                // offset cannot make LinearLayoutManager jump several pages past the anchor.
                 lm.scrollToPositionWithOffset(scrollToPos, 0)
+            } else {
+                lm.scrollToPositionWithOffset(
+                    scrollToPos,
+                    if (currentMode == ProgressStore.MODE_VERTICAL) offset else 0
+                )
+                if (currentMode == ProgressStore.MODE_VERTICAL && pendingRestoreOffset) {
+                    pendingRestoreOffset = false
+                }
             }
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (!readerSettings.volumePaging) return super.dispatchKeyEvent(event)
+            if (event.action == KeyEvent.ACTION_UP) {
+                volumeKeyDownConsumed = false
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                // Debounce held keys & Bluetooth clicker repeat bursts: one page per press.
+                if (event.repeatCount > 0 || volumeKeyDownConsumed) return true
+                volumeKeyDownConsumed = true
+                val forward = if (readerSettings.invertVolumeKeys) {
+                    code == KeyEvent.KEYCODE_VOLUME_UP
+                } else {
+                    code == KeyEvent.KEYCODE_VOLUME_DOWN
+                }
                 if (currentMode == ProgressStore.MODE_VERTICAL) {
                     val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
-                    rvPages.smoothScrollBy(0, stepPx)
+                    rvPages.smoothScrollBy(0, if (forward) stepPx else -stepPx)
                 } else {
-                    stepPage(1)
+                    stepPage(if (forward) 1 else -1)
                 }
-                true
+                return true
             }
-            KeyEvent.KEYCODE_VOLUME_UP -> {
-                if (currentMode == ProgressStore.MODE_VERTICAL) {
-                    val stepPx = (rvPages.height * 0.75f).toInt().coerceAtLeast(300)
-                    rvPages.smoothScrollBy(0, -stepPx)
-                } else {
-                    stepPage(-1)
-                }
-                true
-            }
-            else -> super.onKeyDown(keyCode, event)
         }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun dispatchReaderSingleTap(e: MotionEvent): Boolean {
+        val child = rvPages.findChildViewUnder(e.x, e.y)
+        if (child is ZoomableImageView && child.loadFailed) {
+            val pos = rvPages.getChildAdapterPosition(child)
+            val item = streamItems.getOrNull(pos) as? ReaderItem.PageItem
+            if (item != null && pos != RecyclerView.NO_POSITION) {
+                retryFailedPage(item, pos)
+                return true
+            }
+        }
+        val retryBtn = child?.findViewById<View>(R.id.btnTransitionRetry)
+        if (retryBtn != null && retryBtn.visibility == View.VISIBLE) {
+            val hitRect = Rect()
+            retryBtn.getGlobalVisibleRect(hitRect)
+            if (hitRect.contains(e.rawX.toInt(), e.rawY.toInt())) {
+                return false
+            }
+        }
+        return dispatchReaderTapCoords(e.x, e.y)
+    }
+
+    private fun dispatchReaderTapCoords(x: Float, y: Float): Boolean {
+        val w = rvPages.width
+        val h = rvPages.height
+        if (w <= 0 || h <= 0) return false
+        val rx = x / w.toFloat()
+        val ry = y / h.toFloat()
+        val zone = if (currentMode == ProgressStore.MODE_VERTICAL) {
+            when {
+                rx < 0.28f -> -1
+                rx > 0.72f -> 1
+                else -> 0
+            }
+        } else {
+            resolvePagedTapZone(rx, ry)
+        }
+        handleTapZone(zone)
+        return true
+    }
+
+    /**
+     * Resolves paged tap zones into semantic action: -1 = PREV, 0 = MENU, 1 = NEXT, Int.MIN_VALUE = IGNORE.
+     * Supports L-shaped (one-handed right-thumb), Default RTL, Edge, R&L, Disabled + Horizontal Invert.
+     */
+    private fun resolvePagedTapZone(rx: Float, ry: Float): Int {
+        val layout = readerSettings.tapZoneLayout
+        if (layout == ReaderSettings.TAP_DISABLED) {
+            return if (rx in 0.28f..0.72f && ry in 0.25f..0.75f) 0 else Int.MIN_VALUE
+        }
+        val x = if (readerSettings.invertTapHorizontal) 1f - rx else rx
+        return when (layout) {
+            ReaderSettings.TAP_L_SHAPED -> when {
+                ry in 0.30f..0.68f && x in 0.30f..0.70f -> 0
+                ry >= 0.68f || x >= 0.70f -> 1 // Bottom + right column = NEXT (thumb reachable)
+                else -> -1 // Top + left = PREV
+            }
+            ReaderSettings.TAP_EDGE -> when {
+                x < 0.20f -> 1
+                x > 0.80f -> -1
+                else -> 0
+            }
+            ReaderSettings.TAP_RIGHT_LEFT -> when {
+                x < 0.40f -> 1
+                x > 0.60f -> -1
+                else -> 0
+            }
+            else -> when {
+                // Default RTL: left advances, right goes back
+                x < 0.28f -> 1
+                x > 0.72f -> -1
+                else -> 0
+            }
+        }
+    }
+
+    private fun focusedPagedView(): ZoomableImageView? {
+        if (currentMode == ProgressStore.MODE_VERTICAL) return null
+        val lm = rvPages.layoutManager as? LinearLayoutManager ?: return null
+        val first = lm.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return null
+        return lm.findViewByPosition(first) as? ZoomableImageView
     }
 
     private fun isAnyPageZoomed(): Boolean {
         if (isStripZoomed()) return true
+        if (currentMode != ProgressStore.MODE_VERTICAL && readerSettings.steppingMode != ReaderSettings.STEP_OFF) {
+            return false // Allow tap zones to drive overlap stepping cleanly.
+        }
         for (i in 0 until rvPages.childCount) {
             val child = rvPages.getChildAt(i) as? ZoomableImageView ?: continue
-            if (child.isZoomed) return true
+            if (child.isZoomed && !child.isAutoSpreadPan) return true
         }
         return false
     }
 
     private fun handleTapZone(zone: Int) {
+        if (zone == Int.MIN_VALUE) return
         if (zone == 0) {
             toggleHud()
             return
@@ -1599,21 +1844,273 @@ class ReaderActivity : AppCompatActivity() {
             rvPages.smoothScrollBy(0, if (zone < 0) -stepPx else stepPx)
             return
         }
-        when (zone) {
-            -1 -> stepPage(-1)
-            1 -> stepPage(1)
-        }
+        stepPage(zone)
     }
 
     private fun stepPage(delta: Int) {
+        // Deterministic 2-Half / 2x2 RTL overlap stepping consumes taps within the page first.
+        if (currentMode != ProgressStore.MODE_VERTICAL && readerSettings.steppingMode != ReaderSettings.STEP_OFF) {
+            val view = focusedPagedView()
+            if (view != null && view.stepWithinPage(delta)) return
+        }
+        // Uncut Fit-Height wide spreads pan RTL via tap/volume keys before turning the page.
+        if (currentMode != ProgressStore.MODE_VERTICAL) {
+            val view = focusedPagedView()
+            if (view != null && view.panAutoSpreadStep(delta)) return
+        }
         val lm = rvPages.layoutManager as? LinearLayoutManager ?: return
         val cur = lm.findFirstVisibleItemPosition().takeIf { it != RecyclerView.NO_POSITION } ?: return
         val target = cur + delta
         if (target in streamItems.indices) {
             rvPages.scrollToPosition(target)
+            rvPages.post {
+                if (!isFinishing && !isDestroyed) persistProgress()
+            }
         } else {
             toggleHud()
         }
+    }
+
+    private fun toggleTemporaryRotate() {
+        tempLandscapeActive = !tempLandscapeActive
+        requestedOrientation = if (tempLandscapeActive) {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        btnRotateSpread.text = if (tempLandscapeActive) "PORTRAIT ↺" else "ROTATE ↻"
+    }
+
+    private fun applyReaderVisualEffects() {
+        val bg = readerSettings.backdropColor
+        readerViewport.setBackgroundColor(bg)
+        rvPages.setBackgroundColor(bg)
+        currentColorFilter = ImageEffects.buildColorFilter(
+            crispInk = readerSettings.crispInk,
+            warmPaper = readerSettings.warmPaper,
+            invertColors = readerSettings.invertColors
+        )
+        // AGSL RenderEffect CAS sharpening (API 33+): always recreate & reattach on change.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            rvPages.setRenderEffect(ImageEffects.createCasRenderEffect(readerSettings.casSharpenPercent))
+        }
+        for (i in 0 until rvPages.childCount) {
+            val iv = rvPages.getChildAt(i) as? ZoomableImageView ?: continue
+            iv.setColorFilter(currentColorFilter)
+            iv.doubleTapZoomEnabled = readerSettings.doubleTapZoom
+            iv.zoomOriginTopRight = currentMode != ProgressStore.MODE_VERTICAL
+            iv.fitHeightWideSpreads = currentMode != ProgressStore.MODE_VERTICAL &&
+                readerSettings.spreadMode == ReaderSettings.SPREAD_FIT_HEIGHT_PAN
+            iv.setSteppingMode(readerSettings.steppingMode)
+        }
+    }
+
+    private fun showMangaOptionsSheet() {
+        val d = resources.displayMetrics.density
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((14 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
+        }
+        val title = TextView(this).apply {
+            text = "MANGA READING OPTIONS"
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            letterSpacing = 0.12f
+            setTextColor(0xFF71717A.toInt())
+            setPadding(0, (4 * d).toInt(), 0, (10 * d).toInt())
+        }
+        content.addView(title)
+
+        fun addSectionHeader(label: String, topMarginDp: Int = 6) {
+            content.addView(TextView(this).apply {
+                text = label.uppercase()
+                textSize = 9.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                letterSpacing = 0.12f
+                setTextColor(0xFFA1A1AA.toInt())
+                setPadding(0, (topMarginDp * d).toInt(), 0, (6 * d).toInt())
+            })
+        }
+
+        fun update(transform: (ReaderSettings.Snapshot) -> ReaderSettings.Snapshot, rebuildStream: Boolean = false) {
+            readerSettings = transform(readerSettings)
+            ReaderSettings.save(this, readerSettings, seriesId)
+            applyReaderVisualEffects()
+            if (rebuildStream && loadedChapters.isNotEmpty()) {
+                val keepCh = activeChapterIdx
+                val keepPage = activePageIndex
+                rebuildAllStreamItemsFromLoaded()
+                streamAdapter?.notifyDataSetChanged()
+                val pos = adapterPosOf(keepCh, keepPage)
+                if (pos != RecyclerView.NO_POSITION) {
+                    (rvPages.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, 0)
+                }
+            }
+            updateHud()
+        }
+
+        fun addToggle(labelFn: () -> String, hint: String, onTap: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_btn)
+                setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6 * d).toInt() }
+            }
+            val tvTitle = TextView(this).apply {
+                text = labelFn()
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(0xFFFAFAFA.toInt())
+            }
+            val tvHint = TextView(this).apply {
+                text = hint
+                textSize = 9.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(0xFF71717A.toInt())
+                setPadding(0, (2 * d).toInt(), 0, 0)
+            }
+            row.addView(tvTitle)
+            row.addView(tvHint)
+            row.setOnClickListener {
+                onTap()
+                tvTitle.text = labelFn()
+            }
+            content.addView(row)
+        }
+
+        addSectionHeader("THIS MANGA · $seriesTitle", topMarginDp = 2)
+        addToggle(
+            { "Border Auto-Crop (Paged): ${if (readerSettings.autoCropBorders) "ON" else "OFF"}" },
+            "Trims blank margins so text looks bigger"
+        ) {
+            update({ it.copy(autoCropBorders = !it.autoCropBorders) }, rebuildStream = true)
+        }
+        addToggle(
+            { "Wide Spreads: ${ReaderSettings.spreadLabel(readerSettings.spreadMode)}" },
+            "Fit-Height Pan keeps art uncut; swipe or tap R->L"
+        ) {
+            update({ it.copy(spreadMode = ReaderSettings.nextSpreadMode(it.spreadMode)) }, rebuildStream = true)
+        }
+        addToggle(
+            { "Overlap Stepping: ${ReaderSettings.steppingLabel(readerSettings.steppingMode)}" },
+            "2-Half & 2x2 adapt to portrait and landscape"
+        ) {
+            update({ it.copy(steppingMode = ReaderSettings.nextStepping(it.steppingMode)) })
+        }
+        addToggle(
+            { "Crisp Ink Contrast: ${if (readerSettings.crispInk) "ON" else "OFF"}" },
+            "Only for faded scans (crushes clean gray tones)"
+        ) {
+            update({ it.copy(crispInk = !it.crispInk) })
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val casLabel = TextView(this).apply {
+                text = "CAS Sharpen (AGSL): ${readerSettings.casSharpenPercent}%"
+                textSize = 11f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(0xFFA1A1AA.toInt())
+                setPadding(0, (4 * d).toInt(), 0, (1 * d).toInt())
+            }
+            val casHint = TextView(this).apply {
+                text = "Sharpens soft text without halos (25-45% best)"
+                textSize = 9.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(0xFF71717A.toInt())
+                setPadding(0, 0, 0, (4 * d).toInt())
+            }
+            val casSeek = android.widget.SeekBar(this).apply {
+                max = 100
+                progress = readerSettings.casSharpenPercent
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                        casLabel.text = "CAS Sharpen (AGSL): $p%"
+                        if (fromUser) {
+                            update({ it.copy(casSharpenPercent = p) })
+                        }
+                    }
+                    override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                })
+            }
+            content.addView(casLabel)
+            content.addView(casHint)
+            content.addView(casSeek)
+        }
+
+        addSectionHeader("GLOBAL · ALL TITLES", topMarginDp = 12)
+        addToggle(
+            { "Auto-Detect Manga (Paged): ${if (readerSettings.autoDetectManga) "ON" else "OFF"}" },
+            "Opens new B&W manga in Paged RTL, webtoons Vertical"
+        ) {
+            update({ it.copy(autoDetectManga = !it.autoDetectManga) })
+        }
+        addToggle(
+            { "Tap Zones: ${ReaderSettings.tapZoneLabel(readerSettings.tapZoneLayout)}" },
+            "L-Shaped: bottom + right = Next (one-hand)"
+        ) {
+            update({ it.copy(tapZoneLayout = ReaderSettings.nextTapZone(it.tapZoneLayout)) })
+        }
+        addToggle(
+            { "Invert Tap Horizontal: ${if (readerSettings.invertTapHorizontal) "ON" else "OFF"}" },
+            "Flips left/right tap zones for left hand"
+        ) {
+            update({ it.copy(invertTapHorizontal = !it.invertTapHorizontal) })
+        }
+        addToggle(
+            { "Double-Tap Zoom: ${if (readerSettings.doubleTapZoom) "ON" else "OFF (Instant Tap)"}" },
+            "Off = zero 300ms tap-turn delay"
+        ) {
+            update({ it.copy(doubleTapZoom = !it.doubleTapZoom) })
+        }
+        addToggle(
+            { "Volume-Key Paging: ${if (readerSettings.volumePaging) "ON" else "OFF"}" },
+            "Vol buttons & BT clickers turn 1 page/press"
+        ) {
+            update({ it.copy(volumePaging = !it.volumePaging) })
+        }
+        addToggle(
+            { "Invert Volume Keys: ${if (readerSettings.invertVolumeKeys) "ON" else "OFF"}" },
+            "Swaps Vol Up / Vol Down page direction"
+        ) {
+            update({ it.copy(invertVolumeKeys = !it.invertVolumeKeys) })
+        }
+        addToggle(
+            { "Warm Paper Tint: ${if (readerSettings.warmPaper) "ON" else "OFF"}" },
+            "Soft sepia filter for 3 AM reading"
+        ) {
+            update({ it.copy(warmPaper = !it.warmPaper) })
+        }
+        addToggle(
+            { "Invert Colors: ${if (readerSettings.invertColors) "ON" else "OFF"}" },
+            "Turns white pages black (inverts art too)"
+        ) {
+            update({ it.copy(invertColors = !it.invertColors) })
+        }
+        addToggle(
+            { "Backdrop: ${if (readerSettings.backdropMode == ReaderSettings.BACKDROP_DARK_GRAY) "#121212 (Anti-Smear)" else "#000000 (Pure Black)"}" },
+            "#121212 cuts OLED purple smearing on scroll"
+        ) {
+            update({
+                it.copy(
+                    backdropMode = if (it.backdropMode == ReaderSettings.BACKDROP_DARK_GRAY)
+                        ReaderSettings.BACKDROP_BLACK else ReaderSettings.BACKDROP_DARK_GRAY
+                )
+            })
+        }
+
+        val maxH = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val scroll = UiSheet.MaxHeightScrollView(this, maxH).apply {
+            addView(content)
+        }
+        UiSheet.createBottomSheet(this, scroll).show()
     }
 
     private fun toggleHud() {
@@ -1736,7 +2233,13 @@ class ReaderActivity : AppCompatActivity() {
         tvRailTotal.text = "$total"
         verticalScrubber.max = (total - 1).coerceAtLeast(0)
         verticalScrubber.progress = activePageIndex.coerceIn(0, verticalScrubber.max)
-        val isVert = currentMode != ProgressStore.MODE_LTR
+        val isVert = currentMode == ProgressStore.MODE_VERTICAL
+        val hudHidden = hudOverlay.visibility != View.VISIBLE
+        pagedThumbDock.visibility = if (!isVert && hudHidden) View.VISIBLE else View.GONE
+        val activeCh = getActiveLoadedChapter()
+        val showRotate = !isVert && hudHidden && activeCh != null && isWidePage(activeCh, activePageIndex)
+        btnRotateSpread.visibility = if (showRotate) View.VISIBLE else View.GONE
+        btnRotateSpread.text = if (tempLandscapeActive) "PORTRAIT ↺" else "ROTATE ↻"
         btnModeVertical.setBackgroundResource(if (isVert) R.drawable.bg_btn_primary else R.drawable.bg_btn)
         btnModeVertical.setTextColor(if (isVert) 0xFF000000.toInt() else 0xFF71717A.toInt())
         btnModeVertical.setTypeface(null, if (isVert) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
@@ -1748,32 +2251,45 @@ class ReaderActivity : AppCompatActivity() {
     private fun persistProgress() {
         val activeCh = getActiveLoadedChapter() ?: return
         if (activeCh.source.pageCount == 0) return
+        var savedCh = activeCh
+        var savedPage = activePageIndex.coerceIn(0, activeCh.source.pageCount - 1)
         val lm = rvPages.layoutManager as? LinearLayoutManager
         val targetWidth = resources.displayMetrics.widthPixels
         var scrollOffset = currentScrollOffset
-        if (currentMode == ProgressStore.MODE_VERTICAL && lm != null) {
+        if (currentMode == ProgressStore.MODE_VERTICAL && pendingRestoreOffset) {
+            // Keep the pending anchor/offset until the deferred decode restores it.
+            scrollOffset = currentScrollOffset
+        } else if (currentMode == ProgressStore.MODE_VERTICAL && lm != null) {
+            var anchor: ReaderItem.PageItem? = null
+            var anchorPos = RecyclerView.NO_POSITION
+            var anchorTop = Int.MAX_VALUE
             for (i in 0 until rvPages.childCount) {
                 val child = rvPages.getChildAt(i) ?: continue
+                if (child.bottom <= rvPages.paddingTop) continue
                 val pos = rvPages.getChildAdapterPosition(child)
                 val item = streamItems.getOrNull(pos) as? ReaderItem.PageItem ?: continue
-                if (item.chapter.chapterIdx == activeCh.chapterIdx && item.pageIndex == activePageIndex) {
-                    if (item.tileIndex > 0) {
-                        val firstPos = adapterPosOf(activeCh.chapterIdx, activePageIndex)
-                        var prevH = 0
-                        if (firstPos != RecyclerView.NO_POSITION) {
-                            for (p in firstPos until pos) {
-                                val prevItem = streamItems.getOrNull(p) as? ReaderItem.PageItem ?: continue
-                                if (prevItem.tileSrcWidth > 0) {
-                                    prevH += ((prevItem.tileSrcHeight.toLong() * targetWidth) / prevItem.tileSrcWidth).toInt().coerceAtLeast(1)
-                                }
-                            }
-                        }
-                        scrollOffset = child.top - prevH
-                    } else {
-                        scrollOffset = child.top
-                    }
-                    break
+                if (child.top < anchorTop) {
+                    anchor = item
+                    anchorPos = pos
+                    anchorTop = child.top
                 }
+            }
+            val visibleAnchor = anchor
+            if (visibleAnchor != null) {
+                savedCh = visibleAnchor.chapter
+                savedPage = visibleAnchor.pageIndex.coerceIn(0, visibleAnchor.chapter.source.pageCount - 1)
+                val firstPos = adapterPosOf(savedCh.chapterIdx, savedPage)
+                var previousTileHeight = 0
+                if (firstPos != RecyclerView.NO_POSITION && visibleAnchor.tileIndex > 0) {
+                    for (p in firstPos until anchorPos) {
+                        val previousTile = streamItems.getOrNull(p) as? ReaderItem.PageItem ?: continue
+                        if (previousTile.tileSrcWidth > 0) {
+                            previousTileHeight += ((previousTile.tileSrcHeight.toLong() * targetWidth) / previousTile.tileSrcWidth)
+                                .toInt().coerceAtLeast(1)
+                        }
+                    }
+                }
+                scrollOffset = anchorTop - previousTileHeight
             }
         } else {
             scrollOffset = 0
@@ -1784,8 +2300,8 @@ class ReaderActivity : AppCompatActivity() {
             ReadingProgress(
                 id = seriesId,
                 title = seriesTitle,
-                chapter = activeCh.chapterName,
-                page = activePageIndex.coerceIn(0, activeCh.source.pageCount - 1),
+                chapter = savedCh.chapterName,
+                page = savedPage,
                 mode = currentMode,
                 updatedAt = ProgressStore.nowIso(),
                 localUri = rawUriString,
@@ -1793,12 +2309,35 @@ class ReaderActivity : AppCompatActivity() {
                 sourceName = onlineSourceName,
                 mangaUrl = mangaUrl,
                 thumbnailUrl = mangaThumb,
-                chapterUrl = activeCh.chapterUrl,
+                chapterUrl = savedCh.chapterUrl,
                 scrollOffset = scrollOffset,
-                totalPages = activeCh.source.pageCount,
+                totalPages = savedCh.source.pageCount,
                 hidden = openedInHomeworkMode
             ),
             hiddenOverride = openedInHomeworkMode
+        )
+        val resumeUri = when {
+            onlineSourceId == -1L -> rawUriString
+            savedCh.isOffline -> ChapterDownloader.getCachedChapterUri(seriesTitle, savedCh.chapterName)?.toString()
+            else -> null
+        }
+        LastScreenStore.saveReader(
+            context = this,
+            uri = resumeUri,
+            isTree = onlineSourceId == -1L && lastOpenIsTree,
+            sourceId = onlineSourceId,
+            sourceName = onlineSourceName,
+            mangaUrl = mangaUrl,
+            mangaThumb = mangaThumb,
+            chapterUrl = savedCh.chapterUrl,
+            chapterName = savedCh.chapterName,
+            chapterMemo = savedCh.chapterMemo,
+            mangaTitle = seriesTitle,
+            chapterIndex = savedCh.chapterIdx,
+            fromDetail = fromDetail,
+            page = savedPage,
+            mode = currentMode,
+            scrollOffset = scrollOffset
         )
     }
 
@@ -1846,7 +2385,43 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 decoded = PageDecoder.decode(ch.source, pageIdx, targetWidth)
                 if (decoded != null && streamGeneration.get() == generation) {
+                    if (decoded.srcWidth > 0 && decoded.srcHeight > 0 && decoded.srcWidth > decoded.srcHeight * 1.15f) {
+                        widePageKeys.add("${ch.chapterKey}|$pageIdx")
+                    }
+                    if (currentMode != ProgressStore.MODE_VERTICAL && readerSettings.autoCropBorders) {
+                        BorderCropper.detectAndCache(ch.chapterKey, pageIdx, decoded)
+                    }
                     ReaderMemoryCache.putPage(ch.chapterKey, pageIdx, targetWidth, decoded)
+                    if (!autoFormatResolved && ch.chapterIdx == activeChapterIdx && pageIdx in 0..3) {
+                        autoDetectSignals.putIfAbsent(pageIdx, MangaFormatDetector.analyzePage(decoded))
+                        val decision = MangaFormatDetector.decideFromPages(
+                            autoDetectSignals.values.toList(),
+                            ch.source.pageCount
+                        )
+                        if (decision != null && !autoFormatResolved) {
+                            autoFormatResolved = true
+                            val sampleCount = autoDetectSignals.size
+                            if (decision == ProgressStore.MODE_RTL && readerSettings.autoCropBorders) {
+                                for (pIdx in autoDetectSignals.keys) {
+                                    ReaderMemoryCache.getPage(ch.chapterKey, pIdx, targetWidth)?.let { cachedP ->
+                                        BorderCropper.detectAndCache(ch.chapterKey, pIdx, cachedP)
+                                    }
+                                }
+                            }
+                            runOnUiThread {
+                                if (streamGeneration.get() == generation && !isFinishing && !isDestroyed) {
+                                    Log.i("TinyMangaPerf", "AutoDetectManga($seriesId): pages -> $decision (samples=$sampleCount)")
+                                    if (decision == ProgressStore.MODE_RTL &&
+                                        currentMode != ProgressStore.MODE_RTL &&
+                                        activePageIndex <= 2
+                                    ) {
+                                        setReadingMode(ProgressStore.MODE_RTL)
+                                        showChapterNotice("Auto: Paged (Manga)")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } finally {
                 inFlightDecodes.remove(key, created)
@@ -1895,6 +2470,7 @@ class ReaderActivity : AppCompatActivity() {
                 TransitionVH(view)
             } else {
                 val iv = ZoomableImageView(parent.context)
+                iv.onZoomedSingleTap = { rx, ry -> dispatchReaderTapCoords(rx, ry) }
                 PageVH(iv)
             }
         }
@@ -2050,6 +2626,18 @@ class ReaderActivity : AppCompatActivity() {
             }
             holder.imageView.placeholderLabel = if (item.tileIndex <= 0) "${pageIdx + 1}" else null
             holder.imageView.tag = item.stableId
+            holder.imageView.setColorFilter(currentColorFilter)
+            holder.imageView.doubleTapZoomEnabled = readerSettings.doubleTapZoom
+            holder.imageView.zoomOriginTopRight = !isVertical
+            holder.imageView.fitHeightWideSpreads = !isVertical &&
+                readerSettings.spreadMode == ReaderSettings.SPREAD_FIT_HEIGHT_PAN
+            holder.imageView.setSteppingMode(if (isVertical) ReaderSettings.STEP_OFF else readerSettings.steppingMode)
+            val crop = if (!isVertical && readerSettings.autoCropBorders) {
+                BorderCropper.getCached(ch.chapterKey, pageIdx)
+            } else {
+                null
+            }
+            holder.imageView.setCropAndHalf(crop, if (isVertical) ZoomableImageView.HALF_WHOLE else item.spreadHalf)
 
             val cached = ReaderMemoryCache.getPage(ch.chapterKey, pageIdx, targetWidth)
             if (cached != null) {
@@ -2134,7 +2722,44 @@ class ReaderActivity : AppCompatActivity() {
                     if (isVertical && newH > 0) {
                         holder.imageView.minimumHeight = newH
                     }
+                    if (!isVertical && readerSettings.autoCropBorders) {
+                        holder.imageView.setCropAndHalf(
+                            BorderCropper.getCached(ch.chapterKey, pageIdx),
+                            item.spreadHalf
+                        )
+                    }
+                    if (!isVertical && item.spreadHalf == ZoomableImageView.HALF_WHOLE && isWidePage(ch, pageIdx)) {
+                        val curPosSplit = holder.bindingAdapterPosition
+                        if (curPosSplit in streamItems.indices && streamItems[curPosSplit] === item) {
+                            when (readerSettings.spreadMode) {
+                                ReaderSettings.SPREAD_SPLIT_RTL -> {
+                                    streamItems[curPosSplit] = item.copy(spreadHalf = ZoomableImageView.HALF_RIGHT)
+                                    streamItems.add(curPosSplit + 1, item.copy(spreadHalf = ZoomableImageView.HALF_LEFT))
+                                    notifyItemChanged(curPosSplit)
+                                    notifyItemInserted(curPosSplit + 1)
+                                    updateHud()
+                                    return@post
+                                }
+                                ReaderSettings.SPREAD_WHOLE_SPLIT -> {
+                                    val nextItem = streamItems.getOrNull(curPosSplit + 1) as? ReaderItem.PageItem
+                                    val alreadyInserted = nextItem != null &&
+                                        nextItem.chapter.chapterIdx == ch.chapterIdx &&
+                                        nextItem.pageIndex == pageIdx &&
+                                        nextItem.spreadHalf == ZoomableImageView.HALF_RIGHT
+                                    if (!alreadyInserted) {
+                                        streamItems.add(curPosSplit + 1, item.copy(spreadHalf = ZoomableImageView.HALF_RIGHT))
+                                        streamItems.add(curPosSplit + 2, item.copy(spreadHalf = ZoomableImageView.HALF_LEFT))
+                                        notifyItemRangeInserted(curPosSplit + 1, 2)
+                                        updateHud()
+                                    }
+                                }
+                            }
+                        }
+                    }
                     holder.imageView.setPage(decoded, isVertical)
+                    if (!isVertical && ch.chapterIdx == activeChapterIdx && pageIdx == activePageIndex) {
+                        updateHud()
+                    }
 
                     val lm = rvPages.layoutManager as? LinearLayoutManager
                     if (isVertical && lm != null && curPos != RecyclerView.NO_POSITION &&

@@ -268,6 +268,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowInsetsHelper.enableEdgeToEdge(this)
         setContentView(R.layout.activity_main)
+        currentTab = when (LastScreenStore.lastMainTab(this)) {
+            Tab.HISTORY.name -> Tab.HISTORY
+            Tab.BROWSE.name -> Tab.BROWSE
+            Tab.MORE.name -> Tab.MORE
+            else -> Tab.LIBRARY
+        }
 
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle)
         tvHomeworkBadge = findViewById(R.id.tvHomeworkBadge)
@@ -621,6 +627,19 @@ class MainActivity : AppCompatActivity() {
         }, 1500L)
         requestNotifPermissionOnce()
         handleAutoOpen(intent)
+        if (savedInstanceState == null &&
+            intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+            (intent.extras == null || intent.extras?.isEmpty == true) &&
+            LastScreenStore.isReaderLastScreen(this)
+        ) {
+            mainRoot.post {
+                if (isFinishing || isDestroyed) return@post
+                val readerIntent = LastScreenStore.readerIntent(this)
+                if (readerIntent != null) startActivity(readerIntent)
+                else LastScreenStore.clearReader(this)
+            }
+        }
         Log.i("TinyMangaPerf", "MainCreate: ${SystemClock.elapsedRealtime() - createStartMs}ms")
         window.decorView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -1803,6 +1822,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         currentTab = tab
+        LastScreenStore.saveMainTab(this, tab.name)
         if (tab != Tab.BROWSE && globalSearchActive) {
             exitBrowseGlobalSearch()
         }

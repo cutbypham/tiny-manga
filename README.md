@@ -97,12 +97,12 @@ Requires JDK 17, Gradle 8.10+, and Android SDK 35.
 gradle assembleRelease
 ```
 
-## Status (`v0.21.15`)
+## Status (`v0.21.16`)
 
 - **Library & History:** 2-column cover grid, `44dp` quick-play hitboxes, pull-to-refresh, bottom multi-select dock, double-tap History resume
 - **Browse & Filters:** 3-column grid, infinite scroll (no "Load more" button), `SAVED: DIM / HIDE` toggle, tag/genre filters, saved presets
 - **Local & Offline:** zero-copy CBZ streaming, SAF image folders, offline chapter downloads with atomic validated writes
-- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item reader, seamless transitions, Night Dimmer (0–70%), vertical/paged modes, binder-safe chapter handoff
+- **OLED Reader:** 32-bit `ARGB_8888` tile-per-item reader, auto-detect manga (Paged RTL) vs. webtoon (Vertical), border auto-crop, Fit-Height Pan & split spreads, adaptive 2-Half / 2×2 overlap stepping, L-shaped tap zones, debounced volume keys, AGSL CAS sharpening, Night Dimmer (0–70%), and exact screen/rotation restore
 - **Extension host (`1.6` compat):** Tachiyomi/Mihon extensions, user-supplied `index.pb` repos, sanitized APK installs
 - **Homework mode:** `FLAG_SECURE` on API 26–32, profile-isolated sync/backups, auto-lock on screen off
 

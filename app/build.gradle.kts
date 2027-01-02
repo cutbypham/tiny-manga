@@ -11,8 +11,8 @@ android {
         applicationId = "com.cutbypham.tinymanga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 91
-        versionName = "0.21.15"
+        versionCode = 92
+        versionName = "0.21.16"
     }
 
     val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
